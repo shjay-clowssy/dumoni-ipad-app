@@ -39,7 +39,24 @@ final class PipStatusController: NSObject {
     private var audioError: String?
     private var restoreRequested = false
     private var possibleObservation: NSKeyValueObservation?
-    private var startDeadline: Timer?
+    private var startWatchdog: Timer?
+    private var startRequested = false
+    private(set) var framesEnqueued = 0
+
+    /// 지금 막힌 지점을 가리키는 진단 문자열 (화면 표시용).
+    var diagnosticsText: String {
+        let layerState: String
+        switch displayLayer.status {
+        case .unknown: layerState = "unknown"
+        case .rendering: layerState = "rendering"
+        case .failed: layerState = "failed"
+        @unknown default: layerState = "?"
+        }
+        let possible = pipController?.isPictureInPicturePossible ?? false
+        let audio = audioError ?? "ok"
+        return "possible=\(possible) active=\(isActive) start요청=\(startRequested) "
+            + "layer=\(layerState) frames=\(framesEnqueued) audio=\(audio)"
+    }
 
     private let renderWidth = 640
     private let renderHeight = 360
@@ -77,11 +94,11 @@ final class PipStatusController: NSObject {
         pipController?.stopPictureInPicture()
     }
 
-    /// 시작 대기(possible 대기/마감 타이머)를 취소한다.
+    /// 시작 대기(possible 관찰)를 취소한다.
     func cancelPendingStart() {
         possibleObservation = nil
-        startDeadline?.invalidate()
-        startDeadline = nil
+        startWatchdog?.invalidate()
+        startWatchdog = nil
     }
 
     func updateStatus(_ status: String) {
@@ -123,7 +140,16 @@ final class PipStatusController: NSObject {
 
     private func beginStartWhenPossible() {
         guard let controller = pipController else { return }
+        // 시작 요청 후 3.5초 안에 실제로 뜨지 않으면, 어느 관문에서
+        // 막혔는지 진단 문자열과 함께 오류로 알린다 (조용한 멈춤 방지).
+        startWatchdog?.invalidate()
+        startWatchdog = Timer.scheduledTimer(withTimeInterval: 3.5, repeats: false) { [weak self] _ in
+            guard let self, !self.isActive else { return }
+            self.possibleObservation = nil
+            self.onError?("상태창이 시작되지 않았습니다. [\(self.diagnosticsText)]")
+        }
         if controller.isPictureInPicturePossible {
+            startRequested = true
             controller.startPictureInPicture()
             return
         }
@@ -132,26 +158,8 @@ final class PipStatusController: NSObject {
         ) { [weak self] controller, _ in
             guard controller.isPictureInPicturePossible else { return }
             self?.possibleObservation = nil
-            self?.startDeadline?.invalidate()
-            self?.startDeadline = nil
+            self?.startRequested = true
             controller.startPictureInPicture()
-        }
-        startDeadline?.invalidate()
-        startDeadline = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
-            guard let self, !self.isActive else { return }
-            self.possibleObservation = nil
-            let layerState: String
-            switch self.displayLayer.status {
-            case .unknown: layerState = "unknown"
-            case .rendering: layerState = "rendering"
-            case .failed: layerState = "failed"
-            @unknown default: layerState = "?"
-            }
-            let possible = self.pipController?.isPictureInPicturePossible ?? false
-            let audio = self.audioError ?? "ok"
-            self.onError?(
-                "상태창을 열 수 없었습니다. (possible=\(possible), layer=\(layerState), audio=\(audio))"
-            )
         }
     }
 
@@ -216,6 +224,7 @@ final class PipStatusController: NSObject {
             )
         }
         layer.enqueue(sampleBuffer)
+        framesEnqueued += 1
     }
 
     private func makePixelBuffer() -> CVPixelBuffer? {
@@ -310,8 +319,8 @@ extension PipStatusController: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerDidStartPictureInPicture(
         _ controller: AVPictureInPictureController
     ) {
-        startDeadline?.invalidate()
-        startDeadline = nil
+        startWatchdog?.invalidate()
+        startWatchdog = nil
         possibleObservation = nil
         onStarted?()
     }
@@ -327,8 +336,8 @@ extension PipStatusController: AVPictureInPictureControllerDelegate {
         _ controller: AVPictureInPictureController
     ) {
         stopFrameTimer()
-        startDeadline?.invalidate()
-        startDeadline = nil
+        startWatchdog?.invalidate()
+        startWatchdog = nil
         possibleObservation = nil
         onStopped?()
     }

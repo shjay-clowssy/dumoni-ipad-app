@@ -18,6 +18,8 @@ final class SessionController: ObservableObject {
     @Published var statusLine = ""
     /// PiP 창이 실제로 떴는가 (placeholder 문구와 복귀 동작의 기준).
     @Published var pipStarted = false
+    /// PiP가 막힌 지점을 보여주는 진단 문자열 (placeholder에 표시).
+    @Published var pipDiagnostics = ""
 
     let hostView = VideoHostView()
     private let feeder = VideoFeeder()
@@ -31,6 +33,7 @@ final class SessionController: ObservableObject {
     private var lastStatusText = ""
     private var pipRestoreHandled = false
     private var resumeByButton = false
+    private var pipDiagTimer: Timer?
 
     // MARK: - 연결/해제
 
@@ -52,6 +55,7 @@ final class SessionController: ObservableObject {
     }
 
     func disconnect() {
+        stopPipDiagnostics()
         resumeByButton = false
         pipRestoreHandled = false
         pipStarted = false
@@ -69,6 +73,7 @@ final class SessionController: ObservableObject {
     // MARK: - 확장 화면
 
     private func startVideo() {
+        stopPipDiagnostics()
         phase = .connecting
         feeder.reset()
         let client = StreamClient()
@@ -173,6 +178,17 @@ final class SessionController: ObservableObject {
         }
         refreshStatusText(force: true)
         pip.start(status: lastStatusText)
+        pipDiagTimer?.invalidate()
+        pipDiagTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.pipDiagnostics = self.pip?.diagnosticsText ?? "컨트롤러 없음"
+        }
+    }
+
+    private func stopPipDiagnostics() {
+        pipDiagTimer?.invalidate()
+        pipDiagTimer = nil
+        pipDiagnostics = ""
     }
 
     /// PiP가 떠 있는 동안 앱 화면에서 누르는 복귀 버튼.
@@ -324,6 +340,12 @@ struct ContentView: View {
             .frame(maxWidth: 560)
             .background(Color.black)
             .cornerRadius(8)
+            if !session.pipDiagnostics.isEmpty {
+                Text(session.pipDiagnostics)
+                    .font(.caption2.monospaced())
+                    .foregroundColor(.yellow)
+                    .multilineTextAlignment(.center)
+            }
             Text(session.pipStarted
                 ? "다른 앱을 사용해도 클립보드 동기화가 계속됩니다.\n상태창의 펼치기 버튼을 누르면 확장 화면으로 돌아옵니다."
                 : "아래 미리보기 화면이 작은 창으로 뜨면 상태창이 열린 것입니다.")
