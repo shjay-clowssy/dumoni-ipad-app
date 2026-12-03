@@ -11,9 +11,16 @@ import UIKit
 final class PipStatusController: NSObject {
     /// 사용자가 PiP 창의 펼치기 버튼을 눌러 앱 복귀를 요청했다.
     var onRestore: (() -> Void)?
+    /// PiP가 실제로 시작됐다.
+    var onStarted: (() -> Void)?
     /// PiP가 완전히 멈췄다 (복귀/닫기 공통, 이후 처리는 호출자 판단).
     var onStopped: (() -> Void)?
     var onError: ((String) -> Void)?
+
+    /// 지금 PiP 창이 실제로 떠 있는가.
+    var isActive: Bool {
+        pipController?.isPictureInPictureActive ?? false
+    }
 
     private var pipController: AVPictureInPictureController?
     private var displayLayer: AVSampleBufferDisplayLayer?
@@ -23,6 +30,8 @@ final class PipStatusController: NSObject {
     private var frameCounter: Int64 = 0
     private var audioSessionActivated = false
     private var restoreRequested = false
+    private var possibleObservation: NSKeyValueObservation?
+    private var startDeadline: Timer?
 
     private let renderWidth = 640
     private let renderHeight = 360
@@ -46,12 +55,47 @@ final class PipStatusController: NSObject {
         setupPiPIfNeeded()
         enqueueFrame()
         startFrameTimer()
-        pipController?.startPictureInPicture()
+        beginStartWhenPossible()
+    }
+
+    /// startPictureInPicture()는 isPictureInPicturePossible이 false인
+    /// 동안에는 아무 일도 없이 무시된다 (오류 콜백도 오지 않는다).
+    /// 컨트롤러를 만든 직후에는 아직 false인 경우가 많아서, true가 될
+    /// 때까지 기다렸다가 시작하고, 3초를 넘기면 오류로 알린다.
+    private func beginStartWhenPossible() {
+        guard let controller = pipController else { return }
+        if controller.isPictureInPicturePossible {
+            controller.startPictureInPicture()
+            return
+        }
+        possibleObservation = controller.observe(
+            \.isPictureInPicturePossible, options: [.new]
+        ) { [weak self] controller, _ in
+            guard controller.isPictureInPicturePossible else { return }
+            self?.possibleObservation = nil
+            self?.startDeadline?.invalidate()
+            self?.startDeadline = nil
+            controller.startPictureInPicture()
+        }
+        startDeadline?.invalidate()
+        startDeadline = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
+            guard let self, !self.isActive else { return }
+            self.possibleObservation = nil
+            self.onError?("상태창을 열 수 없었습니다. 다시 시도해 주세요.")
+        }
     }
 
     func stop() {
         assert(Thread.isMainThread)
         pipController?.stopPictureInPicture()
+    }
+
+    /// 시작 대기(possible 대기/마감 타이머)를 취소한다.
+    /// 아직 안 뜬 PiP가 나중에 저절로 뜨는 일을 막는다.
+    func cancelPendingStart() {
+        possibleObservation = nil
+        startDeadline?.invalidate()
+        startDeadline = nil
     }
 
     func updateStatus(_ status: String) {
@@ -262,7 +306,12 @@ final class PipStatusController: NSObject {
 extension PipStatusController: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerDidStartPictureInPicture(
         _ controller: AVPictureInPictureController
-    ) {}
+    ) {
+        startDeadline?.invalidate()
+        startDeadline = nil
+        possibleObservation = nil
+        onStarted?()
+    }
 
     func pictureInPictureController(
         _ controller: AVPictureInPictureController,
@@ -275,6 +324,9 @@ extension PipStatusController: AVPictureInPictureControllerDelegate {
         _ controller: AVPictureInPictureController
     ) {
         stopFrameTimer()
+        startDeadline?.invalidate()
+        startDeadline = nil
+        possibleObservation = nil
         onStopped?()
     }
 

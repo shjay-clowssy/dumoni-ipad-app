@@ -14,6 +14,8 @@ final class SessionController: ObservableObject {
 
     @Published var phase: Phase = .form
     @Published var statusLine = ""
+    /// PiP 창이 실제로 떴는가 (placeholder 문구와 복귀 동작의 기준).
+    @Published var pipStarted = false
 
     let hostView = VideoHostView()
     private let feeder = VideoFeeder()
@@ -49,6 +51,7 @@ final class SessionController: ObservableObject {
     func disconnect() {
         resumeByButton = false
         pipRestoreHandled = false
+        pipStarted = false
         stream?.disconnect()
         stream = nil
         sync?.stop()
@@ -121,6 +124,10 @@ final class SessionController: ObservableObject {
         stream = nil
         let pip = PipStatusController()
         self.pip = pip
+        pipStarted = false
+        pip.onStarted = { [weak self] in
+            self?.pipStarted = true
+        }
         pip.onRestore = { [weak self] in
             guard let self else { return }
             self.pipRestoreHandled = true
@@ -149,9 +156,18 @@ final class SessionController: ObservableObject {
     }
 
     /// PiP가 떠 있는 동안 앱 화면에서 누르는 복귀 버튼.
+    /// PiP가 실제로 떠 있을 때만 정지 콜백을 기다리고, 아직 안 떴거나
+    /// 열리다 만 상태면 콜백을 기다리지 않고 바로 영상을 다시 붙인다
+    /// (안 떠 있는 PiP를 stop하면 콜백이 영원히 오지 않는다).
     func resumeFromPiP() {
-        resumeByButton = true
-        pip?.stop()
+        if let pip, pip.isActive {
+            resumeByButton = true
+            pip.stop()
+        } else {
+            pip?.cancelPendingStart()
+            pipStarted = false
+            startVideo()
+        }
     }
 
     // MARK: - 상태 문구
@@ -275,10 +291,12 @@ struct ContentView: View {
 
     private var pipPlaceholderView: some View {
         VStack(spacing: 16) {
-            Text("상태창이 떠 있습니다")
+            Text(session.pipStarted ? "상태창이 떠 있습니다" : "상태창 여는 중…")
                 .font(.title2.bold())
                 .foregroundColor(.white)
-            Text("다른 앱을 사용해도 클립보드 동기화가 계속됩니다.\n상태창의 펼치기 버튼을 누르면 확장 화면으로 돌아옵니다.")
+            Text(session.pipStarted
+                ? "다른 앱을 사용해도 클립보드 동기화가 계속됩니다.\n상태창의 펼치기 버튼을 누르면 확장 화면으로 돌아옵니다."
+                : "잠시만 기다려 주세요. 상태창이 열리지 않으면 오류 화면으로 넘어갑니다.")
                 .font(.subheadline)
                 .foregroundColor(.gray)
                 .multilineTextAlignment(.center)
