@@ -41,6 +41,7 @@ final class PipStatusController: NSObject {
     private var possibleObservation: NSKeyValueObservation?
     private var startWatchdog: Timer?
     private var startRequested = false
+    private var startRetries = 0
     private(set) var framesEnqueued = 0
 
     /// 지금 막힌 지점을 가리키는 진단 문자열 (화면 표시용).
@@ -54,7 +55,7 @@ final class PipStatusController: NSObject {
         }
         let possible = pipController?.isPictureInPicturePossible ?? false
         let audio = audioError ?? "ok"
-        return "possible=\(possible) active=\(isActive) start요청=\(startRequested) "
+        return "possible=\(possible) active=\(isActive) start요청=\(startRequested) 재시도=\(startRetries) "
             + "layer=\(layerState) frames=\(framesEnqueued) audio=\(audio)"
     }
 
@@ -65,6 +66,18 @@ final class PipStatusController: NSObject {
         self.displayLayer = displayLayer
         super.init()
         displayLayer.videoGravity = .resizeAspect
+        // PiP 렌더러가 이 레이어의 타임라인을 "재생 중"으로 인식하려면
+        // 컨트롤 타임베이스가 필요하다. 호스트 클록에 맞추고 1배속으로 돌린다.
+        var timebase: CMTimebase?
+        if CMTimebaseCreateWithSourceClock(
+            allocator: kCFAllocatorDefault,
+            sourceClock: CMClockGetHostTimeClock(),
+            timebaseOut: &timebase
+        ) == noErr, let timebase {
+            CMTimebaseSetTime(timebase, CMClockGetTime(CMClockGetHostTimeClock()))
+            CMTimebaseSetRate(timebase, 1.0)
+            displayLayer.controlTimebase = timebase
+        }
     }
 
     static var isSupported: Bool {
@@ -82,6 +95,8 @@ final class PipStatusController: NSObject {
             return
         }
         restoreRequested = false
+        startRequested = false
+        startRetries = 0
         activateAudioSession()
         setupControllerIfNeeded()
         enqueueFrame()
@@ -139,27 +154,45 @@ final class PipStatusController: NSObject {
     }
 
     private func beginStartWhenPossible() {
-        guard let controller = pipController else { return }
-        // 시작 요청 후 3.5초 안에 실제로 뜨지 않으면, 어느 관문에서
-        // 막혔는지 진단 문자열과 함께 오류로 알린다 (조용한 멈춤 방지).
-        startWatchdog?.invalidate()
-        startWatchdog = Timer.scheduledTimer(withTimeInterval: 3.5, repeats: false) { [weak self] _ in
-            guard let self, !self.isActive else { return }
-            self.possibleObservation = nil
-            self.onError?("상태창이 시작되지 않았습니다. [\(self.diagnosticsText)]")
-        }
-        if controller.isPictureInPicturePossible {
-            startRequested = true
-            controller.startPictureInPicture()
+        guard pipController != nil else { return }
+        armWatchdog()
+        if pipController?.isPictureInPicturePossible == true {
+            performStart()
             return
         }
-        possibleObservation = controller.observe(
+        possibleObservation = pipController?.observe(
             \.isPictureInPicturePossible, options: [.new]
         ) { [weak self] controller, _ in
             guard controller.isPictureInPicturePossible else { return }
             self?.possibleObservation = nil
-            self?.startRequested = true
+            self?.performStart()
+        }
+    }
+
+    private func performStart() {
+        // 첫 프레임이 실제로 화면에 제시된 뒤에 시작해야 시스템이
+        // 호출을 삼키지 않는다 — 0.35초 늦춰서 건다.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, let controller = self.pipController, !self.isActive else { return }
+            self.startRequested = true
             controller.startPictureInPicture()
+        }
+    }
+
+    private func armWatchdog() {
+        startWatchdog?.invalidate()
+        startWatchdog = Timer.scheduledTimer(withTimeInterval: 3.5, repeats: false) { [weak self] _ in
+            guard let self, !self.isActive else { return }
+            if self.startRetries < 1 {
+                // 시작 호출이 조용히 삼켜진 경우를 위해 한 번만 재시도한다.
+                self.startRetries += 1
+                self.startRequested = true
+                self.pipController?.startPictureInPicture()
+                self.armWatchdog()
+                return
+            }
+            self.possibleObservation = nil
+            self.onError?("상태창이 시작되지 않았습니다. [\(self.diagnosticsText)]")
         }
     }
 
