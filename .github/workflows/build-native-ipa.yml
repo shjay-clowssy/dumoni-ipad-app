@@ -1,0 +1,63 @@
+# Dumoni 네이티브(Swift) iPad 앱 — 서명 없는 .ipa 빌드 (GitHub Actions, macOS 러너)
+#
+# Expo/React Native가 없는 순수 Swift 프로젝트라 npm/prebuild/pods 단계가 없다.
+# 결과물(DumoniNative-unsigned.ipa)은 AltServer가 설치 시점에 재서명한다.
+#
+# 실행 방법: GitHub 저장소 → Actions 탭 → "Build native IPA" → Run workflow
+name: Build native IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-native-ipa:
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 러너 이미지의 기본 Xcode를 쓰되, 첫 실행 컴포넌트와 iOS 플랫폼이
+      # 빠져 있는 경우를 자가 복구한다 (이전 빌드에서 확인된 러너 문제).
+      - name: Install Xcode first-launch components
+        run: sudo xcodebuild -runFirstLaunch
+      - name: Ensure iOS platform is installed
+        continue-on-error: true
+        run: xcodebuild -downloadPlatform iOS
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          xcodebuild -showsdks
+
+      - name: Build app without code signing
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project native/DumoniNative/DumoniNative.xcodeproj \
+            -scheme DumoniNative \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$GITHUB_WORKSPACE/build-native" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            build
+
+      - name: Package unsigned .ipa (Payload)
+        run: |
+          set -euo pipefail
+          APP_PATH="$(ls -d build-native/Build/Products/Release-iphoneos/*.app | head -1)"
+          echo "App: $APP_PATH"
+          rm -rf Payload DumoniNative-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry DumoniNative-unsigned.ipa Payload
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DumoniNative-unsigned-ipa
+          path: DumoniNative-unsigned.ipa
+          if-no-files-found: error

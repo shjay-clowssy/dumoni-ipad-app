@@ -1,0 +1,237 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		D10000000000000000000020 /* DumoniNativeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000010 /* DumoniNativeApp.swift */; };
+		D10000000000000000000021 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000011 /* ContentView.swift */; };
+		D10000000000000000000022 /* StreamClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000012 /* StreamClient.swift */; };
+		D10000000000000000000023 /* VideoFeeder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000013 /* VideoFeeder.swift */; };
+		D10000000000000000000024 /* VideoLayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000014 /* VideoLayerView.swift */; };
+		D10000000000000000000025 /* ClipboardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000015 /* ClipboardSync.swift */; };
+		D10000000000000000000026 /* PipStatusController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000016 /* PipStatusController.swift */; };
+		D10000000000000000000028 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000018 /* LaunchScreen.storyboard */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		D10000000000000000000006 /* DumoniNative.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DumoniNative.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D10000000000000000000010 /* DumoniNativeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DumoniNativeApp.swift; sourceTree = "<group>"; };
+		D10000000000000000000011 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		D10000000000000000000012 /* StreamClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamClient.swift; sourceTree = "<group>"; };
+		D10000000000000000000013 /* VideoFeeder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoFeeder.swift; sourceTree = "<group>"; };
+		D10000000000000000000014 /* VideoLayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoLayerView.swift; sourceTree = "<group>"; };
+		D10000000000000000000015 /* ClipboardSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardSync.swift; sourceTree = "<group>"; };
+		D10000000000000000000016 /* PipStatusController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PipStatusController.swift; sourceTree = "<group>"; };
+		D10000000000000000000017 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		D10000000000000000000018 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		D10000000000000000000008 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		D10000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				D10000000000000000000004 /* DumoniNative */,
+				D10000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D10000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D10000000000000000000006 /* DumoniNative.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D10000000000000000000004 /* DumoniNative */ = {
+			isa = PBXGroup;
+			children = (
+				D10000000000000000000010 /* DumoniNativeApp.swift */,
+				D10000000000000000000011 /* ContentView.swift */,
+				D10000000000000000000012 /* StreamClient.swift */,
+				D10000000000000000000013 /* VideoFeeder.swift */,
+				D10000000000000000000014 /* VideoLayerView.swift */,
+				D10000000000000000000015 /* ClipboardSync.swift */,
+				D10000000000000000000016 /* PipStatusController.swift */,
+				D10000000000000000000017 /* Info.plist */,
+				D10000000000000000000018 /* LaunchScreen.storyboard */,
+			);
+			path = DumoniNative;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		D10000000000000000000005 /* DumoniNative */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D1000000000000000000000B /* Build configuration list for PBXNativeTarget "DumoniNative" */;
+			buildPhases = (
+				D10000000000000000000007 /* Sources */,
+				D10000000000000000000008 /* Frameworks */,
+				D10000000000000000000009 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DumoniNative;
+			productName = DumoniNative;
+			productReference = D10000000000000000000006 /* DumoniNative.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		D10000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					D10000000000000000000005 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = D1000000000000000000000A /* Build configuration list for PBXProject "DumoniNative" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = D10000000000000000000002;
+			productRefGroup = D10000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D10000000000000000000005 /* DumoniNative */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		D10000000000000000000009 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D10000000000000000000028 /* LaunchScreen.storyboard in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D10000000000000000000007 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D10000000000000000000020 /* DumoniNativeApp.swift in Sources */,
+				D10000000000000000000021 /* ContentView.swift in Sources */,
+				D10000000000000000000022 /* StreamClient.swift in Sources */,
+				D10000000000000000000023 /* VideoFeeder.swift in Sources */,
+				D10000000000000000000024 /* VideoLayerView.swift in Sources */,
+				D10000000000000000000025 /* ClipboardSync.swift in Sources */,
+				D10000000000000000000026 /* PipStatusController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		D1000000000000000000000C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		D1000000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		D1000000000000000000000E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = DumoniNative/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Dumoni;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dumoni.native;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMBED_LIBRARIES = YES;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+		D1000000000000000000000F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = DumoniNative/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Dumoni;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dumoni.native;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMBED_LIBRARIES = YES;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		D1000000000000000000000A /* Build configuration list for PBXProject "DumoniNative" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D1000000000000000000000C /* Debug */,
+				D1000000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D1000000000000000000000B /* Build configuration list for PBXNativeTarget "DumoniNative" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D1000000000000000000000E /* Debug */,
+				D1000000000000000000000F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = D10000000000000000000001 /* Project object */;
+}
