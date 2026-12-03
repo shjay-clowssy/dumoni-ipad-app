@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#000000",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "package": "com.dumoni.ipad",
+      "predictiveBackGestureEnabled": false
+    },
+    "backgroundColor": "#000000",
+    "description": "Windows PC의 Dumoni 서버가 송출하는 WebRTC(H.264) 확장 화면을 수신하는 iPad 전용 앱. react-native-webrtc를 쓰기 때문에 Expo Go에서는 동작하지 않고 개발 빌드가 필요합니다.",
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "com.dumoni.ipad",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true,
+          "NSAllowsLocalNetworking": true
+        },
+        "NSLocalNetworkUsageDescription": "같은 네트워크에 있는 Windows PC(Dumoni 서버)의 확장 화면을 수신하기 위해 로컬 네트워크 접근이 필요합니다.",
+        "UIBackgroundModes": ["audio"],
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ]
+      },
+      "requireFullScreen": true,
+      "supportsTablet": true
+    },
+    "name": "Dumoni",
+    "orientation": "landscape",
+    "plugins": [
+      "@config-plugins/react-native-webrtc"
+    ],
+    "scheme": "dumoni",
+    "slug": "dumoni-ipad-app",
+    "userInterfaceStyle": "dark",
+    "version": "1.0.0",
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "dumoniNote": "주의: 이 앱은 react-native-webrtc(네이티브 모듈)를 사용하므로 Expo Go에서 실행할 수 없습니다. 반드시 정식 빌드로 설치해야 합니다. 자세한 내용은 README_KR.md 참고."
+    }
+  }
+}

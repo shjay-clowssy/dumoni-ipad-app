@@ -1,0 +1,21 @@
+diff --git a/node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift b/node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift
+index de76b97..fcc2bff 100644
+--- a/node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift
++++ b/node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift
+@@ -941,9 +941,15 @@ private func withEncodedValue(
+     }
+     // The runtime can't be deallocated during a call on its JavaScript thread, so it's borrowed without
+     // a retain.
++    // `assumeIsolated` runs its closure synchronously on this thread, so the slot never actually
++    // leaves this thread — but Swift 6.2 still rejects capturing the `nonisolated(unsafe)` pointer
++    // in the actor-isolated closure ("sending 'slot' risks causing data races"). Wrap it in
++    // `UncheckedSendable`, like the raw pointers in the host function `call` in
++    // JavaScriptRuntime.swift, whose capture the compiler accepts.
++    let sendableSlot = UncheckedSendable(slot)
+     try runtime._withUnsafeGuaranteedRef { runtime in
+       try JavaScriptActor.assumeIsolated {
+-        try encode(JavaScriptValue.Slot(slot), runtime)
++        try encode(JavaScriptValue.Slot(sendableSlot.value), runtime)
+       }
+     }
+     body(slot.pointee)

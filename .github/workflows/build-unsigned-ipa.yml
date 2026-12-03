@@ -1,0 +1,96 @@
+# Dumoni iPad 앱 — 서명 없는 .ipa 빌드 (GitHub Actions, macOS 러너)
+#
+# 이 워크플로는 Apple 개발자 계정/인증서 없이 빌드만 수행합니다.
+# 결과물(Dumoni-unsigned.ipa)은 서명이 없으므로 그대로는 iPad에 설치할 수 없고,
+# AltStore(AltServer)가 설치 시점에 사용자의 무료 Apple ID로 재서명해 설치합니다.
+# (TestFlight 경로는 EAS Build + eas submit 을 사용하므로 이 워크플로와 무관합니다.)
+#
+# 실행 방법: GitHub 저장소 → Actions 탭 → "Build unsigned IPA" → Run workflow
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-unsigned-ipa:
+    # macos-26 이미지 사용: Expo SDK 58의 Swift 패키지가 Swift tools 6.2를 요구하는데,
+    # macos-15 기본 Xcode 16.4(Swift 6.1)에서는 패키지 해석이 실패한다.
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Xcode는 이미지의 주력 버전인 26.6을 쓴다.
+      # - 예전 26.0 고정은 expo-modules-jsi의 Swift 동시성 오류 회피용이었으나,
+      #   그 오류는 patch-package 패치(fix5)로 해결돼 버전 고정이 불필요해졌다.
+      # - 보조 버전(26.0.1)은 러너마다 iOS 플랫폼 컴포넌트 등록이 빠져 있어
+      #   "iOS 26.0 is not installed" destination 오류가 반복됐다 (빌드 #4,
+      #   2026-12-02 16:35·17:43 빌드). downloadPlatform 재시도도 시뮬레이터
+      #   서비스가 죽은 러너에서는 통하지 않았다. 주력 버전은 플랫폼이
+      #   등록된 상태로 제공되므로 그 과정을 통째로 생략한다.
+      - name: Select Xcode 26.6 (image primary)
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.6'
+
+      - name: Install Xcode first-launch components
+        run: sudo xcodebuild -runFirstLaunch
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          xcodebuild -showsdks
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate native iOS project (Expo prebuild)
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: Install CocoaPods dependencies
+        working-directory: ios
+        run: pod install
+
+      - name: Build app without code signing
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          WORKSPACE="$(ls -d ./*.xcworkspace | head -1)"
+          # Expo prebuild가 만드는 스킴 이름은 워크스페이스 이름과 같다.
+          SCHEME="$(basename "$WORKSPACE" .xcworkspace)"
+          echo "Workspace: $WORKSPACE / Scheme: $SCHEME"
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$GITHUB_WORKSPACE/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            build
+
+      - name: Package unsigned .ipa (Payload)
+        run: |
+          set -euo pipefail
+          APP_PATH="$(ls -d build/Build/Products/Release-iphoneos/*.app | head -1)"
+          echo "App: $APP_PATH"
+          rm -rf Payload Dumoni-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry Dumoni-unsigned.ipa Payload
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dumoni-unsigned-ipa
+          path: Dumoni-unsigned.ipa
+          if-no-files-found: error
