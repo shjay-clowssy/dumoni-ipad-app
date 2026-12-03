@@ -18,7 +18,7 @@ import {
   RTCView,
 } from 'react-native-webrtc';
 
-import { ClipboardSync, type PcStatus } from './clipboardSync';
+import { ClipboardSync } from './clipboardSync';
 import { DumoniPip } from './dumoniNative';
 
 const STORAGE_KEY = 'dumoni.pcAddress';
@@ -49,15 +49,10 @@ type CursorSample = {
   receivedAt: number;
 };
 
-/** PiP 상태창과 PiP 화면에 표시할 두 줄 상태 문구를 만든다 (PC 계약 규칙). */
-function composeStatusText(addr: string, status: PcStatus | null): string {
-  if (!status) return 'PC 연결 끊김\n다시 연결을 기다리는 중…';
-  const cursor = status.ipadMode
-    ? '아이패드'
-    : status.streaming
-      ? 'PC(확장 화면)'
-      : 'PC';
-  return `연결됨 · ${addr}\n커서: ${cursor}`;
+/** PiP 상태창과 PiP 화면에 표시할 두 줄 상태 문구를 만든다. */
+function composeStatusText(addr: string, online: boolean): string {
+  if (!online) return 'PC 연결 끊김\n다시 연결을 기다리는 중…';
+  return `연결됨 · ${addr}\n클립보드 동기화 중`;
 }
 
 /** 사용자가 입력한 주소를 "호스트:포트" 형태로 정규화한다. */
@@ -271,8 +266,8 @@ export default function App() {
     // 네이티브 모듈이 없는 구 빌드에서는 동기화 없이 스트리밍만 한다.
     const native = DumoniPip;
     if (!native || syncRef.current) return;
-    const sync = new ClipboardSync(addr, native, (status) => {
-      const text = composeStatusText(addr, status);
+    const sync = new ClipboardSync(addr, native, (online) => {
+      const text = composeStatusText(addr, online);
       if (text !== lastPipTextRef.current) {
         lastPipTextRef.current = text;
         setPipStatusText(text);

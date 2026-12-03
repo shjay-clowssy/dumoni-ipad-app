@@ -1,12 +1,12 @@
 import type { DumoniPipNative } from './dumoniNative';
 
-/** PC 서버 GET /status 응답 (PC 쪽 계약). */
-export type PcStatus = {
-  streaming: boolean;
-  ipadMode: boolean;
-  clipSeq: number;
-  clipHasText: boolean;
-  clipHasImage: boolean;
+/** PC 서버 GET /clipboard 응답 (v2.5부터 있던 웹 클립보드 계약). */
+export type PcClipState = {
+  text: string;
+  updated_at: number;
+  source: string;
+  image_version: number;
+  image_updated_at: number;
 };
 
 const POLL_INTERVAL_MS = 1500;
@@ -73,29 +73,38 @@ async function fetchWithTimeout(
 /**
  * PC 서버와의 클립보드 동기화 (글·그림만).
  *
- * - /status를 주기적으로 폴링해 연결 상태와 clipSeq 변화를 본다.
- * - PC 쪽 변경(clipSeq 증가, 단 내 POST로 생긴 seq는 제외)을 가져와
- *   UIPasteboard에 쓴다.
- * - 아이패드 쪽 변경(UIPasteboard changeCount 변화)을 PC로 POST한다.
- *   내가 방금 쓴 변경은 changeCount를 갱신해 둬서 되울림(에코)이 없다.
+ * PC 쪽 계약은 웹 클립보드 페이지가 예전부터 쓰던 것을 그대로 쓴다.
+ * - GET  /clipboard -> {text, updated_at, source, image_version, image_updated_at}
+ * - POST /clipboard {text}            (iPad -> PC 텍스트)
+ * - GET  /image     -> PNG 바이트     (PC -> iPad 이미지)
+ * - POST /image     {png_base64}      (iPad -> PC 이미지)
+ *
+ * 변경 감지는 서버가 주는 updated_at / image_version으로 하고, 에코 방지는
+ * 두 겹이다: ① 서버 state의 source가 ipad 계열이면 내가 올린 것이므로
+ * 내려받지 않는다. ② 내가 UIPasteboard에 쓴 직후의 changeCount를 기준값으로
+ * 갱신해 두므로, 내 쓰기가 다시 업로드로 이어지지 않는다.
  */
 export class ClipboardSync {
   private base: string;
   private native: DumoniPipNative;
-  private onStatus: (status: PcStatus | null) => void;
+  private onStatus: (online: boolean) => void;
   private timer: ReturnType<typeof setInterval> | null = null;
   private ticking = false;
-  /** 마지막으로 확인한 PC clipSeq. null이면 아직 기준점 없음. */
-  private lastSeq: number | null = null;
-  /** 내 POST가 만든 seq. 이 seq의 /status 변화는 에코로 취급한다. */
-  private ownSeq: number | null = null;
+  /** 마지막으로 확인한 PC 텍스트 updated_at. null이면 아직 기준점 없음. */
+  private lastTextAt: number | null = null;
+  /** 마지막으로 확인한 PC image_version. null이면 아직 기준점 없음. */
+  private lastImageVersion: number | null = null;
+  /** 내가 내려받거나 올린 마지막 텍스트 (내용 비교로 중복 적용 방지). */
+  private lastKnownText: string | null = null;
+  /** 내가 내려받거나 올린 마지막 이미지의 base64 (에코 비교용). */
+  private lastKnownImageB64: string | null = null;
   /** 마지막으로 확인한 UIPasteboard changeCount. */
   private lastChangeCount: number | null = null;
 
   constructor(
     baseAddress: string,
     native: DumoniPipNative,
-    onStatus: (status: PcStatus | null) => void,
+    onStatus: (online: boolean) => void,
   ) {
     this.base = `http://${baseAddress}`;
     this.native = native;
@@ -128,56 +137,69 @@ export class ClipboardSync {
   }
 
   private async tickInner(): Promise<void> {
-    let status: PcStatus;
+    let state: PcClipState;
     try {
-      const res = await fetchWithTimeout(`${this.base}/status`);
+      const res = await fetchWithTimeout(`${this.base}/clipboard`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      status = (await res.json()) as PcStatus;
+      state = (await res.json()) as PcClipState;
     } catch {
-      this.onStatus(null);
+      this.onStatus(false);
       return;
     }
-    this.onStatus(status);
+    this.onStatus(true);
 
-    // PC -> iPad
-    if (this.lastSeq === null) {
-      // 첫 폴링은 기준점만 잡는다 (연결 전 클립보드를 덮어쓰지 않기).
-      this.lastSeq = status.clipSeq;
-    } else if (status.clipSeq !== this.lastSeq) {
-      if (status.clipSeq === this.ownSeq) {
-        this.lastSeq = status.clipSeq;
-      } else {
-        const applied = await this.pullFromPc(status);
-        if (applied) this.lastSeq = status.clipSeq;
-        // 실패하면 lastSeq를 유지해 다음 틱에 다시 시도한다.
-      }
+    if (this.lastTextAt === null || this.lastImageVersion === null) {
+      // 첫 폴링은 기준점만 잡는다 (연결 전에 복사해 둔 것을 덮어쓰지 않기).
+      this.lastTextAt = state.updated_at;
+      this.lastImageVersion = state.image_version;
+      this.lastKnownText = state.text;
+    } else {
+      // PC -> iPad
+      await this.pullFromPc(state);
     }
 
     // iPad -> PC
     await this.pushToPc();
   }
 
-  private async pullFromPc(status: PcStatus): Promise<boolean> {
-    try {
-      if (status.clipHasImage) {
-        const res = await fetchWithTimeout(`${this.base}/clip/image`);
-        if (!res.ok) return false;
-        const buf = new Uint8Array(await res.arrayBuffer());
-        if (buf.length === 0) return false;
-        this.native.setPasteboardImageBase64(bytesToBase64(buf));
-      } else if (status.clipHasText) {
-        const res = await fetchWithTimeout(`${this.base}/clip/text`);
-        if (!res.ok) return false;
-        const data = (await res.json()) as { seq: number; text: string };
-        if (typeof data.text === 'string') {
-          this.native.setPasteboardText(data.text);
+  private async pullFromPc(state: PcClipState): Promise<void> {
+    const fromIpad =
+      state.source === 'ipad' || state.source === 'ipad-image';
+
+    // 이미지 변경이 우선 (기존 엔진과 같은 우선순위).
+    if (state.image_version !== this.lastImageVersion) {
+      this.lastImageVersion = state.image_version;
+      if (!fromIpad) {
+        try {
+          const res = await fetchWithTimeout(`${this.base}/image`);
+          if (res.ok) {
+            const buf = new Uint8Array(await res.arrayBuffer());
+            if (buf.length > 0) {
+              const b64 = bytesToBase64(buf);
+              this.native.setPasteboardImageBase64(b64);
+              this.lastKnownImageB64 = b64;
+              // 내가 쓴 것으로 changeCount가 바뀌므로 기준을 갱신해 에코를 막는다.
+              this.lastChangeCount =
+                this.native.getPasteboardInfo().changeCount;
+            }
+          }
+        } catch {
+          // 다음 변경 때 다시 시도된다.
         }
       }
-      // 내가 쓴 것으로 changeCount가 바뀌므로 기준을 갱신해 에코를 막는다.
-      this.lastChangeCount = this.native.getPasteboardInfo().changeCount;
-      return true;
-    } catch {
-      return false;
+      return;
+    }
+
+    if (state.updated_at !== this.lastTextAt) {
+      this.lastTextAt = state.updated_at;
+      if (fromIpad) return;
+      if (typeof state.text === 'string' && state.text.length > 0) {
+        if (state.text !== this.lastKnownText) {
+          this.native.setPasteboardText(state.text);
+          this.lastKnownText = state.text;
+          this.lastChangeCount = this.native.getPasteboardInfo().changeCount;
+        }
+      }
     }
   }
 
@@ -198,30 +220,22 @@ export class ClipboardSync {
     try {
       if (info.hasImage) {
         const base64 = this.native.getPasteboardImageBase64();
-        if (!base64) return;
-        const res = await fetchWithTimeout(`${this.base}/clip/image`, {
+        if (!base64 || base64 === this.lastKnownImageB64) return;
+        const res = await fetchWithTimeout(`${this.base}/image`, {
           method: 'POST',
-          headers: { 'Content-Type': 'image/png' },
-          body: base64ToBytes(base64),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ png_base64: base64 }),
         });
-        if (res.ok) {
-          const data = (await res.json()) as { seq: number };
-          this.ownSeq = data.seq;
-          this.lastSeq = data.seq;
-        }
+        if (res.ok) this.lastKnownImageB64 = base64;
       } else if (info.hasText) {
         const text = this.native.getPasteboardText();
-        if (text == null) return;
-        const res = await fetchWithTimeout(`${this.base}/clip/text`, {
+        if (text == null || text === this.lastKnownText) return;
+        const res = await fetchWithTimeout(`${this.base}/clipboard`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text }),
         });
-        if (res.ok) {
-          const data = (await res.json()) as { seq: number };
-          this.ownSeq = data.seq;
-          this.lastSeq = data.seq;
-        }
+        if (res.ok) this.lastKnownText = text;
       }
     } catch {
       // 이 변경은 건너뛴다. 다음 변경 때 다시 시도된다.
