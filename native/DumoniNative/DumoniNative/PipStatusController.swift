@@ -74,8 +74,8 @@ final class PipStatusController: NSObject {
             sourceClock: CMClockGetHostTimeClock(),
             timebaseOut: &timebase
         ) == noErr, let timebase {
-            CMTimebaseSetTime(timebase, CMClockGetTime(CMClockGetHostTimeClock()))
-            CMTimebaseSetRate(timebase, 1.0)
+            CMTimebaseSetTime(timebase, time: CMClockGetTime(CMClockGetHostTimeClock()))
+            CMTimebaseSetRate(timebase, rate: 1.0)
             displayLayer.controlTimebase = timebase
         }
     }
