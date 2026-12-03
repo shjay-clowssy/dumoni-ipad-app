@@ -2,12 +2,21 @@ import AVFoundation
 import AVKit
 import UIKit
 
-/// PiP 상태창. AVPictureInPictureController +
-/// AVSampleBufferDisplayLayer 방식으로, 상태 문구를 CoreGraphics로
-/// 그린 프레임을 샘플 버퍼로 계속 밀어 넣는다. PiP가 떠 있는 동안
-/// 앱 프로세스가 백그라운드에서도 살아 있어 클립보드 동기화가
-/// 계속 돌 수 있다. (이전 앱의 네이티브 모듈에서 검증된 방식을
-/// 앱 내부 클래스로 옮긴 것이다.)
+/// PiP 상태창 컨트롤러.
+///
+/// v2 (구조 변경): 이전 판은 16x9로 숨긴 호스트 뷰의 레이어를 썼는데,
+/// 그 방식으로는 PiP가 실제로 뜬 적이 한 번도 없었다 (RN 앱 시절부터
+/// 동일). 이번에는 화면에 실제로 보이는 전용 호스트 뷰(PipHostView)의
+/// 백킹 레이어를 그대로 쓴다 — 샘플 앱들이 쓰는 표준 구조다.
+/// 레이어는 ContentView가 placeholder 화면에 배치한 PipHostView에서
+/// 주입받는다.
+///
+/// 시작 절차의 방어선:
+/// - startPictureInPicture()는 isPictureInPicturePossible이 false면
+///   오류 없이 무시되므로, true가 될 때까지 기다렸다가 호출한다.
+/// - 3초 안에 시작되지 않으면 layer 상태와 오디오 세션 결과를 담은
+///   오류를 올려서 원인이 화면에 보이게 한다.
+/// - 타임스탬프는 호스트 클록 기준으로 찍는다.
 final class PipStatusController: NSObject {
     /// 사용자가 PiP 창의 펼치기 버튼을 눌러 앱 복귀를 요청했다.
     var onRestore: (() -> Void)?
@@ -22,19 +31,24 @@ final class PipStatusController: NSObject {
         pipController?.isPictureInPictureActive ?? false
     }
 
+    private let displayLayer: AVSampleBufferDisplayLayer
     private var pipController: AVPictureInPictureController?
-    private var displayLayer: AVSampleBufferDisplayLayer?
-    private var hostView: UIView?
     private var statusText = "Dumoni"
     private var frameTimer: Timer?
-    private var frameCounter: Int64 = 0
     private var audioSessionActivated = false
+    private var audioError: String?
     private var restoreRequested = false
     private var possibleObservation: NSKeyValueObservation?
     private var startDeadline: Timer?
 
     private let renderWidth = 640
     private let renderHeight = 360
+
+    init(displayLayer: AVSampleBufferDisplayLayer) {
+        self.displayLayer = displayLayer
+        super.init()
+        displayLayer.videoGravity = .resizeAspect
+    }
 
     static var isSupported: Bool {
         AVPictureInPictureController.isPictureInPictureSupported()
@@ -52,37 +66,10 @@ final class PipStatusController: NSObject {
         }
         restoreRequested = false
         activateAudioSession()
-        setupPiPIfNeeded()
+        setupControllerIfNeeded()
         enqueueFrame()
         startFrameTimer()
         beginStartWhenPossible()
-    }
-
-    /// startPictureInPicture()는 isPictureInPicturePossible이 false인
-    /// 동안에는 아무 일도 없이 무시된다 (오류 콜백도 오지 않는다).
-    /// 컨트롤러를 만든 직후에는 아직 false인 경우가 많아서, true가 될
-    /// 때까지 기다렸다가 시작하고, 3초를 넘기면 오류로 알린다.
-    private func beginStartWhenPossible() {
-        guard let controller = pipController else { return }
-        if controller.isPictureInPicturePossible {
-            controller.startPictureInPicture()
-            return
-        }
-        possibleObservation = controller.observe(
-            \.isPictureInPicturePossible, options: [.new]
-        ) { [weak self] controller, _ in
-            guard controller.isPictureInPicturePossible else { return }
-            self?.possibleObservation = nil
-            self?.startDeadline?.invalidate()
-            self?.startDeadline = nil
-            controller.startPictureInPicture()
-        }
-        startDeadline?.invalidate()
-        startDeadline = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
-            guard let self, !self.isActive else { return }
-            self.possibleObservation = nil
-            self.onError?("상태창을 열 수 없었습니다. 다시 시도해 주세요.")
-        }
     }
 
     func stop() {
@@ -91,7 +78,6 @@ final class PipStatusController: NSObject {
     }
 
     /// 시작 대기(possible 대기/마감 타이머)를 취소한다.
-    /// 아직 안 뜬 PiP가 나중에 저절로 뜨는 일을 막는다.
     func cancelPendingStart() {
         possibleObservation = nil
         startDeadline?.invalidate()
@@ -112,33 +98,21 @@ final class PipStatusController: NSObject {
         if audioSessionActivated { return }
         do {
             let session = AVAudioSession.sharedInstance()
+            // PiP 자격 요건: 재생 카테고리 + 앱의 audio 백그라운드 모드.
             try session.setCategory(.playback, mode: .moviePlayback, options: [])
             try session.setActive(true)
             audioSessionActivated = true
+            audioError = nil
         } catch {
-            // 실패해도 PiP 시작은 시도한다. 진짜 실패는 delegate로 온다.
+            // 실패해도 시작은 시도하되, 원인을 마감 오류 메시지에 남긴다.
+            audioError = error.localizedDescription
         }
     }
 
-    private func setupPiPIfNeeded() {
+    private func setupControllerIfNeeded() {
         if pipController != nil { return }
-
-        let layer = AVSampleBufferDisplayLayer()
-        layer.videoGravity = .resizeAspect
-        displayLayer = layer
-
-        // 레이어는 윈도우 계층 안에 있어야 PiP가 동작한다.
-        let view = UIView(frame: CGRect(x: 0, y: 0, width: 16, height: 9))
-        view.backgroundColor = .black
-        layer.frame = view.bounds
-        view.layer.addSublayer(layer)
-        hostView = view
-        if let window = keyWindow() {
-            window.insertSubview(view, at: 0)
-        }
-
         let source = AVPictureInPictureController.ContentSource(
-            sampleBufferDisplayLayer: layer,
+            sampleBufferDisplayLayer: displayLayer,
             playbackDelegate: self
         )
         let controller = AVPictureInPictureController(contentSource: source)
@@ -147,17 +121,45 @@ final class PipStatusController: NSObject {
         pipController = controller
     }
 
-    private func keyWindow() -> UIWindow? {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }
-            .first { $0.isKeyWindow }
+    private func beginStartWhenPossible() {
+        guard let controller = pipController else { return }
+        if controller.isPictureInPicturePossible {
+            controller.startPictureInPicture()
+            return
+        }
+        possibleObservation = controller.observe(
+            \.isPictureInPicturePossible, options: [.new]
+        ) { [weak self] controller, _ in
+            guard controller.isPictureInPicturePossible else { return }
+            self?.possibleObservation = nil
+            self?.startDeadline?.invalidate()
+            self?.startDeadline = nil
+            controller.startPictureInPicture()
+        }
+        startDeadline?.invalidate()
+        startDeadline = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
+            guard let self, !self.isActive else { return }
+            self.possibleObservation = nil
+            let layerState: String
+            switch self.displayLayer.status {
+            case .unknown: layerState = "unknown"
+            case .rendering: layerState = "rendering"
+            case .failed: layerState = "failed"
+            @unknown default: layerState = "?"
+            }
+            let possible = self.pipController?.isPictureInPicturePossible ?? false
+            let audio = self.audioError ?? "ok"
+            self.onError?(
+                "상태창을 열 수 없었습니다. (possible=\(possible), layer=\(layerState), audio=\(audio))"
+            )
+        }
     }
 
     // MARK: - 프레임 렌더링/공급
 
     private func startFrameTimer() {
         if frameTimer != nil { return }
+        // 상태가 그대로여도 재생 타임라인이 앞으로 가도록 1초마다 프레임을 넣는다.
         frameTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.enqueueFrame()
         }
@@ -169,7 +171,7 @@ final class PipStatusController: NSObject {
     }
 
     private func enqueueFrame() {
-        guard let layer = displayLayer else { return }
+        let layer = displayLayer
         if layer.status == .failed {
             layer.flush()
         }
@@ -184,10 +186,9 @@ final class PipStatusController: NSObject {
         )
         guard let formatDescription else { return }
 
-        frameCounter += 1
         var timing = CMSampleTimingInfo(
             duration: CMTime(value: 1, timescale: 1),
-            presentationTimeStamp: CMTime(value: frameCounter, timescale: 1),
+            presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
             decodeTimeStamp: .invalid
         )
         var sampleBuffer: CMSampleBuffer?
@@ -200,6 +201,7 @@ final class PipStatusController: NSObject {
         )
         guard let sampleBuffer else { return }
 
+        // 도착 즉시 표시되게 한다 (상태 문구 변경이 바로 반영되도록).
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(
             sampleBuffer, createIfNecessary: true
         ), CFArrayGetCount(attachments) > 0 {
@@ -250,6 +252,7 @@ final class PipStatusController: NSObject {
         context.setFillColor(UIColor(red: 0.07, green: 0.07, blue: 0.10, alpha: 1).cgColor)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
 
+        // UIKit 텍스트 좌표계(좌상단 원점)에 맞춘다.
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: 1, y: -1)
         UIGraphicsPushContext(context)

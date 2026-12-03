@@ -1,4 +1,6 @@
+import AVFoundation
 import SwiftUI
+import UIKit
 
 /// 세션 상태 기계: 연결 폼 → 확장 화면 시청 → PiP 상태창 → 복귀.
 /// 클립보드 동기화는 연결 시 시작해 PiP 동안에도 유지되고,
@@ -23,6 +25,7 @@ final class SessionController: ObservableObject {
     private var stream: StreamClient?
     private var sync: ClipboardSync?
     private var pip: PipStatusController?
+    private weak var pipHostView: PipHostView?
     private var host = ""
     private var syncOnline = false
     private var lastStatusText = ""
@@ -114,15 +117,30 @@ final class SessionController: ObservableObject {
 
     // MARK: - PiP 상태창
 
+    /// "상태창으로 전환" 버튼: placeholder 화면으로 먼저 이동한다.
+    /// 실제 PiP 시작은 placeholder의 호스트 뷰가 화면에 붙은 뒤에
+    /// activatePiP()가 한다 (레이어가 윈도우 안에 있어야 PiP가 뜬다).
     func enterPiP() {
         guard PipStatusController.isSupported else {
             phase = .failed("이 기기에서는 상태창(PiP)을 사용할 수 없습니다.")
             return
         }
+        pipStarted = false
+        phase = .pip
+    }
+
+    func registerPipHost(_ view: PipHostView) {
+        pipHostView = view
+    }
+
+    /// placeholder가 화면에 나타난 시점에 호출된다.
+    func activatePiP() {
+        if pip != nil { return } // 이미 시작했거나 시작 중
+        guard let host = pipHostView else { return }
         // 영상 전송은 멈추고 (PC에서 전송도 함께 멈춘다) 동기화만 유지한다.
         stream?.disconnect()
         stream = nil
-        let pip = PipStatusController()
+        let pip = PipStatusController(displayLayer: host.displayLayer)
         self.pip = pip
         pipStarted = false
         pip.onStarted = { [weak self] in
@@ -135,6 +153,7 @@ final class SessionController: ObservableObject {
         }
         pip.onStopped = { [weak self] in
             guard let self else { return }
+            self.pip = nil
             if self.pipRestoreHandled {
                 self.pipRestoreHandled = false
                 return
@@ -148,9 +167,10 @@ final class SessionController: ObservableObject {
             self.disconnect()
         }
         pip.onError = { [weak self] message in
-            self?.phase = .failed("상태창 시작 실패: \(message)")
+            guard let self else { return }
+            self.pip = nil
+            self.phase = .failed("상태창 시작 실패: \(message)")
         }
-        phase = .pip
         refreshStatusText(force: true)
         pip.start(status: lastStatusText)
     }
@@ -165,6 +185,7 @@ final class SessionController: ObservableObject {
             pip.stop()
         } else {
             pip?.cancelPendingStart()
+            pip = nil
             pipStarted = false
             startVideo()
         }
@@ -294,9 +315,18 @@ struct ContentView: View {
             Text(session.pipStarted ? "상태창이 떠 있습니다" : "상태창 여는 중…")
                 .font(.title2.bold())
                 .foregroundColor(.white)
+            // PiP의 원본이 되는 실제 호스트 뷰다. PiP가 뜨면 이 화면의
+            // 내용이 작은 창으로 옮겨 간다.
+            PipHostViewRepresentable { view in
+                session.registerPipHost(view)
+            }
+            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .frame(maxWidth: 560)
+            .background(Color.black)
+            .cornerRadius(8)
             Text(session.pipStarted
                 ? "다른 앱을 사용해도 클립보드 동기화가 계속됩니다.\n상태창의 펼치기 버튼을 누르면 확장 화면으로 돌아옵니다."
-                : "잠시만 기다려 주세요. 상태창이 열리지 않으면 오류 화면으로 넘어갑니다.")
+                : "아래 미리보기 화면이 작은 창으로 뜨면 상태창이 열린 것입니다.")
                 .font(.subheadline)
                 .foregroundColor(.gray)
                 .multilineTextAlignment(.center)
@@ -311,5 +341,45 @@ struct ContentView: View {
             .tint(.red)
         }
         .padding(24)
+        .onAppear {
+            session.activatePiP()
+        }
     }
+}
+
+// MARK: - PiP 호스트 뷰
+
+/// PiP의 원본이 되는 실제 뷰. 백킹 레이어 자체가
+/// AVSampleBufferDisplayLayer이며, placeholder 화면에 보이는
+/// 크기로 배치된다. PiP는 이 레이어를 작은 창으로 옮겨 보여준다.
+final class PipHostView: UIView {
+    override class var layerClass: AnyClass {
+        AVSampleBufferDisplayLayer.self
+    }
+
+    var displayLayer: AVSampleBufferDisplayLayer {
+        layer as! AVSampleBufferDisplayLayer
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+}
+
+struct PipHostViewRepresentable: UIViewRepresentable {
+    let onMake: (PipHostView) -> Void
+
+    func makeUIView(context: Context) -> PipHostView {
+        let view = PipHostView()
+        onMake(view)
+        return view
+    }
+
+    func updateUIView(_ uiView: PipHostView, context: Context) {}
 }
