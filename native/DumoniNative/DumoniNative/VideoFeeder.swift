@@ -91,7 +91,7 @@ final class VideoFeeder {
                     parameterSetCount: pointers.count,
                     parameterSetPointers: pointers,
                     parameterSetSizes: sizes,
-                    nalHeaderLength: 4,
+                    nalUnitHeaderLength: 4,
                     formatDescriptionOut: &format
                 )
             }

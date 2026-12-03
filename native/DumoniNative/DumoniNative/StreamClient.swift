@@ -43,6 +43,8 @@ final class StreamClient {
     private let queue = DispatchQueue(label: "dumoni.native.stream")
     private var lastKeyframeRequest = Date.distantPast
     private var closed = false
+    private var becameReady = false
+    private var watchdog: DispatchWorkItem?
 
     func connect(host: String, port: UInt16 = 8766) {
         disconnect()
@@ -54,11 +56,14 @@ final class StreamClient {
         }
         let connection = NWConnection(host: endpoint, port: nwPort, using: .tcp)
         self.connection = connection
+        becameReady = false
         onState?(.connecting)
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
             switch state {
             case .ready:
+                self.becameReady = true
+                self.watchdog?.cancel()
                 self.onState?(.connected)
                 self.receiveMore()
             case .failed(let error):
@@ -70,10 +75,20 @@ final class StreamClient {
             }
         }
         connection.start(queue: queue)
+        // PC가 없거나 주소가 틀렸을 때 "연결 중"에 영원히 머물지 않게.
+        let watchdog = DispatchWorkItem { [weak self] in
+            guard let self, !self.closed, !self.becameReady else { return }
+            self.connection?.cancel()
+            self.onState?(.failed("연결 시간 초과 (15초) — PC 프로그램이 켜져 있는지, 주소가 맞는지 확인해 주세요."))
+        }
+        self.watchdog = watchdog
+        queue.asyncAfter(deadline: .now() + 15, execute: watchdog)
     }
 
     func disconnect() {
         closed = true
+        watchdog?.cancel()
+        watchdog = nil
         connection?.cancel()
         connection = nil
         pending.removeAll()
