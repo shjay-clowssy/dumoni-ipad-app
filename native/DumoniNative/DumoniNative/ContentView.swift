@@ -381,7 +381,8 @@ final class SessionController: ObservableObject {
 
 // MARK: - 색상
 
-private extension Color {
+// fix14: 다른 파일(FilesView)도 쓰는 공용 팔레트라 private을 뗀다.
+extension Color {
     static let dumoniBG = Color(red: 0.035, green: 0.045, blue: 0.07)
     static let dumoniCard = Color(red: 0.09, green: 0.105, blue: 0.14)
     static let dumoniBlue = Color(red: 0.30, green: 0.50, blue: 1.0)
