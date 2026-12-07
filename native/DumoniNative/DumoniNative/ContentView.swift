@@ -73,6 +73,7 @@ final class SessionController: ObservableObject {
         connected = true
         if clipboardEnabled { sync.start() }
         refreshStatusText()
+        updatePiPArming()
     }
 
     func disconnect() {
@@ -142,6 +143,7 @@ final class SessionController: ObservableObject {
                 case .connecting:
                     break
                 }
+                self.updatePiPArming()
                 self.refreshStatusText()
             }
         }
@@ -154,6 +156,7 @@ final class SessionController: ObservableObject {
 
     func stopExtendedScreen() {
         stopVideoInternal()
+        updatePiPArming()
         refreshStatusText()
     }
 
@@ -168,30 +171,29 @@ final class SessionController: ObservableObject {
 
     func registerPipHost(_ view: PipHostView) {
         pipHostView = view
+        updatePiPArming()
     }
 
-    /// 대시보드가 화면에 나타날 때 호출된다 (확장 화면에서 돌아온 경우
-    /// 예약된 PiP 시작을 여기서 실행한다).
+    /// 대시보드가 화면에 나타날 때 호출된다 (확장 화면에서 돌아온
+    /// 경우 PiP 자동 시작 무장을 현재 상태와 다시 맞춘다).
     func dashboardDidAppear() {
-        if pendingPiP {
-            pendingPiP = false
-            activatePiP()
-        }
+        updatePiPArming()
     }
 
-    func enterPiP() {
-        guard PipStatusController.isSupported else {
-            errorText = "이 기기에서는 상태창(PiP)을 사용할 수 없습니다."
+    /// fix9: PiP 자동 시작 무장을 세션 상태와 맞춘다.
+    /// 규칙: 연결됨 + 확장 화면이 아닐 때 → 무장 (앱을 나가면
+    /// 상태창이 유튜브처럼 자동으로 뜬다). 확장 화면 전체화면
+    /// 중에는 무장을 푼다.
+    func updatePiPArming() {
+        guard connected, !tearingDown else { return }
+        if isStreaming || isConnectingVideo {
+            pip?.setAutoStartEnabled(false)
             return
         }
-        errorText = nil
-        if isStreaming || isConnectingVideo {
-            // 영상을 멈추고 대시보드로 돌아간 뒤, 카드의 호스트 뷰에서
-            // PiP를 시작한다.
-            stopVideoInternal()
-            pendingPiP = true
-        } else {
+        if pip == nil {
             activatePiP()
+        } else {
+            pip?.setAutoStartEnabled(true)
         }
     }
 
@@ -235,7 +237,9 @@ final class SessionController: ObservableObject {
             self.errorText = "상태창 시작 실패: \(message)"
         }
         refreshStatusText(force: true)
-        pip.start(status: lastStatusText)
+        // fix9: 시작 호출 대신 자동 시작을 무장한다. 실제 시작은
+        // 앱이 백그라운드로 갈 때 시스템이 한다.
+        pip.armAutoStart(status: lastStatusText)
         pipDiagTimer?.invalidate()
         pipDiagTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
@@ -365,7 +369,7 @@ struct ContentView: View {
         .alert("도움말", isPresented: $showHelp) {
             Button("확인", role: .cancel) {}
         } message: {
-            Text("노트북 주소를 입력해 연결하면 클립보드 공유가 시작됩니다. 확장 화면 시작을 누르면 아이패드가 두 번째 화면이 되고, 상태창을 열면 작은 창을 띄운 채 다른 앱을 쓸 수 있습니다.")
+            Text("노트북 주소를 입력해 연결하면 클립보드 공유가 시작됩니다. 확장 화면 시작을 누르면 아이패드가 두 번째 화면이 되고, 앱을 나가면 상태창이 자동으로 떠서 작은 창을 띄운 채 다른 앱을 쓸 수 있습니다.")
         }
         .alert("상태창", isPresented: $showStatusHelp) {
             Button("확인", role: .cancel) {}
@@ -531,11 +535,10 @@ struct ContentView: View {
                     Text("떠 있음")
                         .font(.caption.bold())
                         .foregroundColor(.green)
-                } else if session.connected && !session.pipSessionExists {
-                    Button("열기") {
-                        session.enterPiP()
-                    }
-                    .font(.subheadline)
+                } else if session.connected {
+                    Text("자동 실행")
+                        .font(.caption)
+                        .foregroundColor(.dumoniGray)
                 }
             }
             previewView
@@ -564,7 +567,7 @@ struct ContentView: View {
             if !session.connected {
                 replicaView
             } else if !session.pipSessionExists {
-                Text("상태창을 열면 여기에 표시됩니다")
+                Text("앱을 나가면 상태창이 자동으로 뜹니다")
                     .font(.caption)
                     .foregroundColor(.dumoniGray)
             }
@@ -573,11 +576,6 @@ struct ContentView: View {
         .background(Color.black)
         .cornerRadius(10)
         .clipped()
-        .onTapGesture {
-            if session.connected && !session.pipSessionExists {
-                session.enterPiP()
-            }
-        }
     }
 
     /// 연결 전 미리보기 (참조 앱의 상태창 미리보기 형태).
@@ -744,11 +742,6 @@ struct ContentView: View {
                 HStack(spacing: 12) {
                     Button("대시보드") {
                         session.stopExtendedScreen()
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.white)
-                    Button("상태창으로 전환") {
-                        session.enterPiP()
                     }
                     .buttonStyle(.bordered)
                     .tint(.white)

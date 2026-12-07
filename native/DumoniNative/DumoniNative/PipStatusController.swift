@@ -109,6 +109,28 @@ final class PipStatusController: NSObject {
         pipController?.stopPictureInPicture()
     }
 
+    /// fix9: 자동 시작 무장. start()와 같은 준비(오디오 세션,
+    /// 컨트롤러, 프레임 공급)를 하되 시작 호출은 하지 않는다 —
+    /// 앱이 백그라운드로 갈 때 시스템이 자동으로 시작한다.
+    func armAutoStart(status: String) {
+        assert(Thread.isMainThread)
+        guard Self.isSupported else {
+            onError?("이 기기에서는 상태창(PiP)을 사용할 수 없습니다.")
+            return
+        }
+        statusText = status
+        restoreRequested = false
+        activateAudioSession()
+        setupControllerIfNeeded()
+        enqueueFrame()
+        startFrameTimer()
+    }
+
+    /// fix9: 자동 시작 켜고 끄기 (확장 화면 전체화면 중에는 끈다).
+    func setAutoStartEnabled(_ on: Bool) {
+        pipController?.canStartPictureInPictureAutomaticallyFromInline = on
+    }
+
     /// 시작 대기(possible 관찰)를 취소한다.
     func cancelPendingStart() {
         possibleObservation = nil
@@ -150,6 +172,10 @@ final class PipStatusController: NSObject {
         let controller = AVPictureInPictureController(contentSource: source)
         controller.delegate = self
         controller.requiresLinearPlayback = true
+        // fix9: 유튜브처럼 앱이 백그라운드로 가면 시스템이 자동으로
+        // PiP를 시작하게 한다. 확장 화면 전체화면 중에는 호출자가
+        // setAutoStartEnabled(false)로 꺼 둔다.
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
         pipController = controller
     }
 
