@@ -60,6 +60,11 @@ final class SessionController: ObservableObject {
             errorText = "주소를 입력해 주세요. 예: 192.168.2.58"
             return
         }
+        // fix12: 새 연결은 이전 해제의 잔여 상태를 안고 시작하지
+        // 않는다 (tearingDown은 PiP가 실제로 떠 있을 때만
+        // onStopped가 해제하는데, 안 떠 있던 해제가 한 번이라도
+        // 있으면 영원히 걸려 무장이 막히는 문제가 있었다).
+        tearingDown = false
         errorText = nil
         host = normalized
         sync?.stop()
@@ -78,16 +83,25 @@ final class SessionController: ObservableObject {
 
     func disconnect() {
         tearingDown = true
-        stopPipDiagnostics()
         pipRestoreHandled = false
         pendingPiP = false
         pipStarted = false
-        pipSessionExists = false
         stopVideoInternal()
         sync?.stop()
         sync = nil
+        // fix12: 상태창 컨트롤러는 상시 유지한다. 자동 시작만
+        // 해제하고, 떠 있는 PiP가 있으면 멈춘다 (그 멈춤의
+        // onStopped는 tearingDown을 보고 세션 종료로 이어지지
+        // 않는다).
+        pip?.setAutoStartEnabled(false)
+        let pipWasActive = pip?.isActive ?? false
         pip?.stop()
-        pip = nil
+        if !pipWasActive {
+            // 떠 있던 PiP가 없으면 onStopped 콜백이 오지 않으니
+            // 여기서 바로 해제한다 (콜백만 기다리면 tearingDown이
+            // 영원히 걸려 다음 연결의 무장이 막힌다).
+            tearingDown = false
+        }
         connected = false
         syncOnline = false
         lastStatusText = ""
@@ -129,14 +143,14 @@ final class SessionController: ObservableObject {
                 case .failed(let message):
                     self.isConnectingVideo = false
                     self.isStreaming = false
-                    if !self.pipSessionExists {
+                    if !self.pipStarted {
                         self.errorText = "PC 연결 실패: \(message)"
                     }
                 case .closed:
                     if self.isStreaming || self.isConnectingVideo {
                         self.isConnectingVideo = false
                         self.isStreaming = false
-                        if !self.pipSessionExists {
+                        if !self.pipStarted {
                             self.errorText = "PC와의 연결이 끊겼습니다."
                         }
                     }
@@ -171,6 +185,12 @@ final class SessionController: ObservableObject {
 
     func registerPipHost(_ view: PipHostView) {
         pipHostView = view
+        // fix12: 상태창 컨트롤러는 한 번만 만들어 상시 유지하고,
+        // 카드는 컨트롤러의 전용 레이어를 빌려 보여주기만 한다.
+        // 확장 화면을 다녀와 카드가 새로 생겨도 같은 레이어를
+        // 다시 거는 것이라 PiP 대상이 바뀌지 않는다.
+        ensurePipController()
+        if let pip { view.host(pip.layer) }
         updatePiPArming()
     }
 
@@ -197,35 +217,41 @@ final class SessionController: ObservableObject {
         pip.startIfNeeded(status: lastStatusText)
     }
 
-    /// fix9: PiP 자동 시작 무장을 세션 상태와 맞춘다.
+    /// PiP 자동 시작 무장을 세션 상태와 맞춘다.
     /// 규칙: 연결됨 + 확장 화면이 아닐 때 → 무장 (앱을 나가면
     /// 상태창이 유튜브처럼 자동으로 뜬다). 확장 화면 전체화면
-    /// 중에는 무장을 푼다.
+    /// 중에는 무장을 푼다. fix12: 컨트롤러는 상시 존재하므로
+    /// 무장은 오디오 활성화와 자동 시작 스위치만으로 이뤄진다.
     func updatePiPArming() {
-        guard connected, !tearingDown else { return }
+        guard !tearingDown else { return }
+        guard connected else {
+            pip?.setAutoStartEnabled(false)
+            return
+        }
         if isStreaming || isConnectingVideo {
             pip?.setAutoStartEnabled(false)
             return
         }
-        if pip == nil {
-            activatePiP()
-        } else {
-            pip?.setAutoStartEnabled(true)
-        }
+        ensurePipController()
+        pip?.armAutoStart(status: lastStatusText)
     }
 
     /// fix11: 수동 시작. 자동 트리거(시스템 자동 시작, 비활성화
     /// 직접 시작)와 별개로 시작 경로 자체를 시험하는 버튼용.
     func enterPiP() {
         guard connected, !tearingDown, !isStreaming, !isConnectingVideo else { return }
-        if pip == nil { activatePiP() }
+        ensurePipController()
         pip?.start(status: lastStatusText)
     }
 
-    private func activatePiP() {
-        if pip != nil { return } // 이미 시작했거나 시작 중
-        guard let host = pipHostView else { return }
-        let pip = PipStatusController(displayLayer: host.displayLayer)
+    /// fix12: 상태창 컨트롤러를 한 번만 만들어 앱이 살아 있는
+    /// 내내 유지한다 (지정된 상태창 구조). 전용 레이어에 상시
+    /// 프레임을 공급하므로, 시작 요청이 언제 걸려도 대상은
+    /// 이미 자리를 잡고 재생 중인 상태다. PiP가 멈추거나
+    /// 연결이 끊겨도 컨트롤러는 버리지 않는다.
+    private func ensurePipController() {
+        if pip != nil { return }
+        let pip = PipStatusController()
         self.pip = pip
         pipSessionExists = true
         pipStarted = false
@@ -239,10 +265,9 @@ final class SessionController: ObservableObject {
         }
         pip.onStopped = { [weak self] in
             guard let self else { return }
-            self.pip = nil
-            self.pipSessionExists = false
+            // fix12: 컨트롤러는 상시 유지한다. 멈춤은 세션
+            // 상태에만 반영한다.
             self.pipStarted = false
-            self.stopPipDiagnostics()
             if self.tearingDown {
                 self.tearingDown = false
                 return
@@ -256,26 +281,22 @@ final class SessionController: ObservableObject {
         }
         pip.onError = { [weak self] message in
             guard let self else { return }
-            self.pip = nil
-            self.pipSessionExists = false
-            self.stopPipDiagnostics()
+            // fix12: 오류가 나도 컨트롤러는 유지한다 (다음
+            // 시도에서 그대로 다시 쓴다).
             self.errorText = "상태창 시작 실패: \(message)"
         }
+        if let host = pipHostView { host.host(pip.layer) }
+        pip.startFrameFeeding()
+        startPipDiagnostics()
         refreshStatusText(force: true)
-        // fix9: 시작 호출 대신 자동 시작을 무장한다. 실제 시작은
-        // 앱이 백그라운드로 갈 때 시스템이 한다.
-        pip.armAutoStart(status: lastStatusText)
-        pipDiagTimer?.invalidate()
+    }
+
+    private func startPipDiagnostics() {
+        if pipDiagTimer != nil { return }
         pipDiagTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.pipDiagnostics = (self.pip?.diagnosticsText ?? "") + " 자동=\(self.resignCount)(\(self.resignNote))"
         }
-    }
-
-    private func stopPipDiagnostics() {
-        pipDiagTimer?.invalidate()
-        pipDiagTimer = nil
-        pipDiagnostics = ""
     }
 
     // MARK: - 공유 설정
@@ -827,15 +848,33 @@ struct DumoniCheckbox: View {
 // MARK: - PiP 호스트 뷰
 
 /// PiP의 원본이 되는 실제 뷰. 백킹 레이어 자체가
-/// AVSampleBufferDisplayLayer이며, 상태창 카드의 미리보기 자리에
-/// 보이는 크기로 배치된다. PiP는 이 레이어를 작은 창으로 옮겨 보여준다.
+/// 상태창 카드의 미리보기 자리. fix12부터는 백킹 레이어가
+/// 아니라, PipStatusController가 소유한 전용 레이어를
+/// 서브레이어로 빌려 보여주는 자리다. 카드가 사라졌다가
+/// 다시 생겨도 같은 레이어를 다시 걸기만 하면 된다.
 final class PipHostView: UIView {
-    override class var layerClass: AnyClass {
-        AVSampleBufferDisplayLayer.self
+    private var hostedLayer: AVSampleBufferDisplayLayer?
+
+    /// 컨트롤러의 전용 레이어를 이 뷰에 건다. 이미 걸려 있던
+    /// 레이어는 떼어 낸다 (레이어의 소유자는 컨트롤러로 고정).
+    func host(_ layer: AVSampleBufferDisplayLayer) {
+        if hostedLayer === layer {
+            layoutHostedLayer()
+            return
+        }
+        hostedLayer?.removeFromSuperlayer()
+        hostedLayer = layer
+        self.layer.addSublayer(layer)
+        layoutHostedLayer()
     }
 
-    var displayLayer: AVSampleBufferDisplayLayer {
-        layer as! AVSampleBufferDisplayLayer
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layoutHostedLayer()
+    }
+
+    private func layoutHostedLayer() {
+        hostedLayer?.frame = bounds
     }
 
     override init(frame: CGRect) {

@@ -8,8 +8,13 @@ import UIKit
 /// 그 방식으로는 PiP가 실제로 뜬 적이 한 번도 없었다 (RN 앱 시절부터
 /// 동일). 이번에는 화면에 실제로 보이는 전용 호스트 뷰(PipHostView)의
 /// 백킹 레이어를 그대로 쓴다 — 샘플 앱들이 쓰는 표준 구조다.
-/// 레이어는 ContentView가 placeholder 화면에 배치한 PipHostView에서
-/// 주입받는다.
+///
+/// fix12 (상시 고정 구조): 레이어는 이제 컨트롤러가 직접 소유하는
+/// 전용 AVSampleBufferDisplayLayer다. 상태창 카드는 그 레이어를
+/// 서브레이어로 빌려 보여주기만 하고, 컨트롤러는 앱이 살아 있는
+/// 내내 유지되며 프레임 공급도 멈추지 않는다 — 진짜 Dumoni의
+/// "지정된 상태창"과 같은 구조로, 시작 대상이 항상 자리를
+/// 잡고 재생 중인 상태가 된다.
 ///
 /// 시작 절차의 방어선:
 /// - startPictureInPicture()는 isPictureInPicturePossible이 false면
@@ -62,8 +67,16 @@ final class PipStatusController: NSObject {
     private let renderWidth = 640
     private let renderHeight = 360
 
-    init(displayLayer: AVSampleBufferDisplayLayer) {
-        self.displayLayer = displayLayer
+    /// fix12: 상태창 전용 레이어는 컨트롤러가 직접 소유한다.
+    /// 예전에는 상태창 카드 뷰의 백킹 레이어를 빌렸는데, 확장
+    /// 화면을 열면 카드가 사라졌다가 새 레이어로 교체돼서,
+    /// 컨트롤러가 화면에서 떨어진 옛 레이어를 붙잡는 문제가
+    /// 있었다. 이제 카드는 이 레이어를 서브레이어로 빌려
+    /// 보여주기만 하고, PiP는 항상 같은 레이어를 들어 올린다.
+    var layer: AVSampleBufferDisplayLayer { displayLayer }
+
+    init() {
+        self.displayLayer = AVSampleBufferDisplayLayer()
         super.init()
         displayLayer.videoGravity = .resizeAspect
         // PiP 렌더러가 이 레이어의 타임라인을 "재생 중"으로 인식하려면
@@ -139,6 +152,16 @@ final class PipStatusController: NSObject {
     /// fix9: 자동 시작 켜고 끄기 (확장 화면 전체화면 중에는 끈다).
     func setAutoStartEnabled(_ on: Bool) {
         pipController?.canStartPictureInPictureAutomaticallyFromInline = on
+    }
+
+    /// fix12: 상시 프레임 공급 시작. 컨트롤러가 살아 있는 내내
+    /// 프레임을 넣어 레이어의 타임라인이 멈추지 않게 한다 —
+    /// 시작 요청이 걸리는 순간 "재생 중"으로 보이는 것이
+    /// 상시 구조의 핵심이다. 이미 돌고 있으면 아무 일도 안 한다.
+    func startFrameFeeding() {
+        assert(Thread.isMainThread)
+        enqueueFrame()
+        startFrameTimer()
     }
 
     /// 시작 대기(possible 관찰)를 취소한다.
@@ -240,11 +263,6 @@ final class PipStatusController: NSObject {
         frameTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.enqueueFrame()
         }
-    }
-
-    private func stopFrameTimer() {
-        frameTimer?.invalidate()
-        frameTimer = nil
     }
 
     private func enqueueFrame() {
@@ -404,7 +422,7 @@ extension PipStatusController: AVPictureInPictureControllerDelegate {
     func pictureInPictureControllerDidStopPictureInPicture(
         _ controller: AVPictureInPictureController
     ) {
-        stopFrameTimer()
+        // fix12: 프레임 공급은 멈추지 않는다 (상시 구조).
         startWatchdog?.invalidate()
         startWatchdog = nil
         possibleObservation = nil
