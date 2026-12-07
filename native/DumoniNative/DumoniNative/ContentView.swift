@@ -180,6 +180,23 @@ final class SessionController: ObservableObject {
         updatePiPArming()
     }
 
+    /// fix10: 앱이 비활성화되는 순간(홈으로 나가거나 다른 앱으로
+    /// 전환)에 호출된다. 시스템 자동 시작이 걸리지 않은 경우를
+    /// 대비한 2차 트리거로, 무장 상태(연결됨 + 확장 화면 아님)면
+    /// PiP 시작을 직접 건다. 호출 여부와 탈락 사유를 진단 줄에
+    /// 남긴다 (자동=N(사유)).
+    private var resignCount = 0
+    private var resignNote = "-"
+    func appWillResignActive() {
+        resignCount += 1
+        guard connected else { resignNote = "연결안됨"; return }
+        guard !tearingDown else { resignNote = "종료중"; return }
+        guard !isStreaming, !isConnectingVideo else { resignNote = "전송중"; return }
+        guard let pip else { resignNote = "창없음"; return }
+        resignNote = "시작시도"
+        pip.startIfNeeded(status: lastStatusText)
+    }
+
     /// fix9: PiP 자동 시작 무장을 세션 상태와 맞춘다.
     /// 규칙: 연결됨 + 확장 화면이 아닐 때 → 무장 (앱을 나가면
     /// 상태창이 유튜브처럼 자동으로 뜬다). 확장 화면 전체화면
@@ -195,6 +212,14 @@ final class SessionController: ObservableObject {
         } else {
             pip?.setAutoStartEnabled(true)
         }
+    }
+
+    /// fix11: 수동 시작. 자동 트리거(시스템 자동 시작, 비활성화
+    /// 직접 시작)와 별개로 시작 경로 자체를 시험하는 버튼용.
+    func enterPiP() {
+        guard connected, !tearingDown, !isStreaming, !isConnectingVideo else { return }
+        if pip == nil { activatePiP() }
+        pip?.start(status: lastStatusText)
     }
 
     private func activatePiP() {
@@ -243,7 +268,7 @@ final class SessionController: ObservableObject {
         pipDiagTimer?.invalidate()
         pipDiagTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.pipDiagnostics = self.pip?.diagnosticsText ?? ""
+            self.pipDiagnostics = (self.pip?.diagnosticsText ?? "") + " 자동=\(self.resignCount)(\(self.resignNote))"
         }
     }
 
@@ -346,6 +371,7 @@ private extension Color {
 
 struct ContentView: View {
     @StateObject private var session = SessionController()
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("dumoni.address") private var address = ""
     @State private var addressInput = ""
     @State private var showHelp = false
@@ -365,6 +391,12 @@ struct ContentView: View {
         }
         .onAppear {
             if addressInput.isEmpty { addressInput = address }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            // fix10: 앱이 비활성화되는 순간이 자동 PiP의 2차 트리거.
+            if newPhase == .inactive {
+                session.appWillResignActive()
+            }
         }
         .alert("도움말", isPresented: $showHelp) {
             Button("확인", role: .cancel) {}
@@ -536,9 +568,17 @@ struct ContentView: View {
                         .font(.caption.bold())
                         .foregroundColor(.green)
                 } else if session.connected {
-                    Text("자동 실행")
-                        .font(.caption)
-                        .foregroundColor(.dumoniGray)
+                    // fix11: 수동 시작 버튼 복원. 자동 트리거가 안
+                    // 걸리는 상황에서 시작 경로 자체가 되는지를
+                    // 확정하는 용도를 겸한다.
+                    Button {
+                        session.enterPiP()
+                    } label: {
+                        Text("열기")
+                            .font(.caption.weight(.bold))
+                            .foregroundColor(.dumoniBlue)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             previewView

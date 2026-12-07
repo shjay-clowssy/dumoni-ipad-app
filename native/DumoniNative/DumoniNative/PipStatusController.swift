@@ -109,6 +109,16 @@ final class PipStatusController: NSObject {
         pipController?.stopPictureInPicture()
     }
 
+    /// fix10: 아직 떠 있지 않을 때만 시작한다. 시스템 자동 시작이
+    /// 이미 걸었거나 시작 중이면 start() 내부 관문이 걸러 낸다.
+    /// 자동 시작 하나만으로는 기기/상황에 따라 걸리지 않는 경우가
+    /// 있어, 앱 비활성화 순간의 직접 시작과 이중으로 건다.
+    func startIfNeeded(status: String) {
+        assert(Thread.isMainThread)
+        if isActive { return }
+        start(status: status)
+    }
+
     /// fix9: 자동 시작 무장. start()와 같은 준비(오디오 세션,
     /// 컨트롤러, 프레임 공급)를 하되 시작 호출은 하지 않는다 —
     /// 앱이 백그라운드로 갈 때 시스템이 자동으로 시작한다.
