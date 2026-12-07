@@ -75,7 +75,7 @@ final class PipStatusController: NSObject {
     /// 보여주기만 하고, PiP는 항상 같은 레이어를 들어 올린다.
     var layer: AVSampleBufferDisplayLayer { displayLayer }
 
-    init() {
+    override init() {
         self.displayLayer = AVSampleBufferDisplayLayer()
         super.init()
         displayLayer.videoGravity = .resizeAspect
