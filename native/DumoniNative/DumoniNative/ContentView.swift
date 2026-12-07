@@ -399,6 +399,7 @@ struct ContentView: View {
     @State private var showStatusHelp = false
     @State private var showSensitivityInfo = false
     @State private var showClipboardSheet = false
+    @State private var showFilesSheet = false
     @State private var clipboardText = ""
 
     var body: some View {
@@ -437,6 +438,9 @@ struct ContentView: View {
         .sheet(isPresented: $showClipboardSheet) {
             clipboardSheetView
         }
+        .sheet(isPresented: $showFilesSheet) {
+            FilesView()
+        }
     }
 
     // MARK: 대시보드
@@ -458,6 +462,9 @@ struct ContentView: View {
                 HStack(alignment: .top, spacing: 16) {
                     statusCard
                     settingsCard
+                }
+                if session.connected {
+                    filesCard
                 }
                 if session.connected {
                     disconnectButton
@@ -678,6 +685,33 @@ struct ContentView: View {
     }
 
     // MARK: 공유 설정 카드
+
+    // fix14: 파일 주고받기 카드. PC 웹 서버의 파일 계약(/files,
+    // /download, /upload)을 쓰는 FilesView 시트를 연다.
+    private var filesCard: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "folder")
+                .font(.headline)
+                .foregroundColor(.white)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("파일 주고받기")
+                    .font(.headline)
+                    .foregroundColor(.white)
+                Text("PC의 shared_files 폴더와 파일을 주고받습니다")
+                    .font(.subheadline)
+                    .foregroundColor(.dumoniGray)
+            }
+            Spacer()
+            Button("열기") {
+                showFilesSheet = true
+            }
+            .font(.subheadline)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.dumoniCard)
+        .cornerRadius(16)
+    }
 
     private var settingsCard: some View {
         VStack(alignment: .leading, spacing: 0) {

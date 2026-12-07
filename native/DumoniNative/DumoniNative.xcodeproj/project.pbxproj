@@ -14,6 +14,7 @@
 		D10000000000000000000024 /* VideoLayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000014 /* VideoLayerView.swift */; };
 		D10000000000000000000025 /* ClipboardSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000015 /* ClipboardSync.swift */; };
 		D10000000000000000000026 /* PipStatusController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000016 /* PipStatusController.swift */; };
+		D10000000000000000000028 /* FilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000019 /* FilesView.swift */; };
 		D10000000000000000000027 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000018 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -26,6 +27,7 @@
 		D10000000000000000000014 /* VideoLayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoLayerView.swift; sourceTree = "<group>"; };
 		D10000000000000000000015 /* ClipboardSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardSync.swift; sourceTree = "<group>"; };
 		D10000000000000000000016 /* PipStatusController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PipStatusController.swift; sourceTree = "<group>"; };
+		D10000000000000000000019 /* FilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesView.swift; sourceTree = "<group>"; };
 		D10000000000000000000017 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		D10000000000000000000018 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -67,6 +69,7 @@
 				D10000000000000000000014 /* VideoLayerView.swift */,
 				D10000000000000000000015 /* ClipboardSync.swift */,
 				D10000000000000000000016 /* PipStatusController.swift */,
+				D10000000000000000000019 /* FilesView.swift */,
 				D10000000000000000000017 /* Info.plist */,
 				D10000000000000000000018 /* Assets.xcassets */,
 			);
@@ -148,6 +151,7 @@
 				D10000000000000000000024 /* VideoLayerView.swift in Sources */,
 				D10000000000000000000025 /* ClipboardSync.swift in Sources */,
 				D10000000000000000000026 /* PipStatusController.swift in Sources */,
+				D10000000000000000000028 /* FilesView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
