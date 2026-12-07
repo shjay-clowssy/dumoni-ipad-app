@@ -18,6 +18,11 @@ final class ClipboardSync {
     private let baseURL: String
     private let onStatus: (Bool) -> Void
 
+    /// 동기화 방향 게이트 (앱의 공유 설정에서 조정).
+    /// 꺼진 방향은 옮기지 않는다. 온라인 판정 자체는 방향과 무관하다.
+    var allowsPcToIpad = true
+    var allowsIpadToPc = true
+
     private var timer: Timer?
     private var ticking = false
     private var primed = false
@@ -100,8 +105,10 @@ final class ClipboardSync {
         }
 
         let source = snapshot["source"] as? String ?? ""
-        await pullImageIfNeeded(snapshot: snapshot, source: source)
-        await pullTextIfNeeded(snapshot: snapshot, source: source)
+        if allowsPcToIpad {
+            await pullImageIfNeeded(snapshot: snapshot, source: source)
+            await pullTextIfNeeded(snapshot: snapshot, source: source)
+        }
         await pushLocalIfNeeded()
     }
 
@@ -140,6 +147,7 @@ final class ClipboardSync {
     }
 
     private func pushLocalIfNeeded() async {
+        if !allowsIpadToPc { return }
         let state = await MainActor.run { () -> (Int, Bool, Bool) in
             let pb = UIPasteboard.general
             return (pb.changeCount, pb.hasImages, pb.hasStrings)

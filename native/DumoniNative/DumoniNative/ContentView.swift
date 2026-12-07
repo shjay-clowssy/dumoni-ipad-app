@@ -2,24 +2,32 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// 세션 상태 기계: 연결 폼 → 확장 화면 시청 → PiP 상태창 → 복귀.
-/// 클립보드 동기화는 연결 시 시작해 PiP 동안에도 유지되고,
-/// 연결 끊기에서만 멈춘다.
+/// 세션 컨트롤러 (대시보드형).
+///
+/// 대시보드가 홈이다. 연결하면 클립보드 동기화가 시작되고,
+/// "확장 화면 시작"으로 영상이 전체화면으로 뜬다.
+/// 상태창(PiP)은 대시보드의 상태창 카드 안에 있는 실제 호스트 뷰의
+/// 레이어에서 시작한다 — PiP가 뜨면 그 내용이 작은 창으로 옮겨 간다.
+/// 상태창을 닫으면 (참조 앱과 같은 규칙으로) 연결이 끊긴다.
 final class SessionController: ObservableObject {
-    enum Phase: Equatable {
-        case form
-        case connecting
-        case streaming
-        case pip
-        case failed(String)
-    }
-
-    @Published var phase: Phase = .form
-    @Published var statusLine = ""
-    /// PiP 창이 실제로 떴는가 (placeholder 문구와 복귀 동작의 기준).
+    @Published var connected = false
+    @Published var isStreaming = false
+    @Published var isConnectingVideo = false
+    /// 헤더 아래 상태 문구.
+    @Published var headerStatus = "노트북과 연결되어 있지 않습니다"
+    @Published var errorText: String?
+    /// PiP 창이 실제로 떴는가.
     @Published var pipStarted = false
-    /// PiP가 막힌 지점을 보여주는 진단 문자열 (placeholder에 표시).
+    /// PiP 시작 중 진단 문자열 (상태창 카드에 표시).
     @Published var pipDiagnostics = ""
+    /// PiP 컨트롤러가 살아 있는가 (미리보기 오버레이 표시 기준).
+    @Published var pipSessionExists = false
+
+    // 공유 설정 (UserDefaults에 저장).
+    @Published var mouseKeyboardEnabled: Bool
+    @Published var clipboardEnabled: Bool
+    @Published var syncPcToIpad: Bool
+    @Published var syncIpadToPc: Bool
 
     let hostView = VideoHostView()
     private let feeder = VideoFeeder()
@@ -32,49 +40,65 @@ final class SessionController: ObservableObject {
     private var syncOnline = false
     private var lastStatusText = ""
     private var pipRestoreHandled = false
-    private var resumeByButton = false
+    private var pendingPiP = false
+    private var tearingDown = false
     private var pipDiagTimer: Timer?
+
+    init() {
+        let defaults = UserDefaults.standard
+        mouseKeyboardEnabled = defaults.object(forKey: "dumoni.mouseKeyboard") as? Bool ?? true
+        clipboardEnabled = defaults.object(forKey: "dumoni.clipboard") as? Bool ?? true
+        syncPcToIpad = defaults.object(forKey: "dumoni.syncPcToIpad") as? Bool ?? true
+        syncIpadToPc = defaults.object(forKey: "dumoni.syncIpadToPc") as? Bool ?? true
+    }
 
     // MARK: - 연결/해제
 
     func connect(addressInput: String) {
         let normalized = Self.normalizeHost(addressInput)
         guard !normalized.isEmpty else {
-            phase = .failed("주소를 입력해 주세요. 예: 192.168.2.58")
+            errorText = "주소를 입력해 주세요. 예: 192.168.2.58"
             return
         }
+        errorText = nil
         host = normalized
         sync?.stop()
         let sync = ClipboardSync(host: host) { [weak self] online in
             self?.syncOnline = online
             self?.refreshStatusText()
         }
+        sync.allowsPcToIpad = syncPcToIpad
+        sync.allowsIpadToPc = syncIpadToPc
         self.sync = sync
-        sync.start()
-        startVideo()
+        connected = true
+        if clipboardEnabled { sync.start() }
+        refreshStatusText()
     }
 
     func disconnect() {
+        tearingDown = true
         stopPipDiagnostics()
-        resumeByButton = false
         pipRestoreHandled = false
+        pendingPiP = false
         pipStarted = false
-        stream?.disconnect()
-        stream = nil
+        pipSessionExists = false
+        stopVideoInternal()
         sync?.stop()
         sync = nil
         pip?.stop()
         pip = nil
-        phase = .form
-        statusLine = ""
+        connected = false
+        syncOnline = false
         lastStatusText = ""
+        refreshStatusText()
     }
 
     // MARK: - 확장 화면
 
-    private func startVideo() {
-        stopPipDiagnostics()
-        phase = .connecting
+    func startExtendedScreen() {
+        guard connected else { return }
+        errorText = nil
+        isConnectingVideo = true
         feeder.reset()
         let client = StreamClient()
         stream = client
@@ -99,18 +123,26 @@ final class SessionController: ObservableObject {
                 guard let self else { return }
                 switch state {
                 case .connected:
-                    if self.phase == .connecting { self.phase = .streaming }
+                    self.isConnectingVideo = false
+                    self.isStreaming = true
                 case .failed(let message):
-                    if self.phase != .pip {
-                        self.phase = .failed("PC 연결 실패: \(message)")
+                    self.isConnectingVideo = false
+                    self.isStreaming = false
+                    if !self.pipSessionExists {
+                        self.errorText = "PC 연결 실패: \(message)"
                     }
                 case .closed:
-                    if self.phase == .streaming || self.phase == .connecting {
-                        self.phase = .failed("PC와의 연결이 끊겼습니다.")
+                    if self.isStreaming || self.isConnectingVideo {
+                        self.isConnectingVideo = false
+                        self.isStreaming = false
+                        if !self.pipSessionExists {
+                            self.errorText = "PC와의 연결이 끊겼습니다."
+                        }
                     }
                 case .connecting:
                     break
                 }
+                self.refreshStatusText()
             }
         }
         feeder.onNeedKeyframe = { [weak client] in
@@ -120,33 +152,55 @@ final class SessionController: ObservableObject {
         refreshStatusText()
     }
 
-    // MARK: - PiP 상태창
-
-    /// "상태창으로 전환" 버튼: placeholder 화면으로 먼저 이동한다.
-    /// 실제 PiP 시작은 placeholder의 호스트 뷰가 화면에 붙은 뒤에
-    /// activatePiP()가 한다 (레이어가 윈도우 안에 있어야 PiP가 뜬다).
-    func enterPiP() {
-        guard PipStatusController.isSupported else {
-            phase = .failed("이 기기에서는 상태창(PiP)을 사용할 수 없습니다.")
-            return
-        }
-        pipStarted = false
-        phase = .pip
+    func stopExtendedScreen() {
+        stopVideoInternal()
+        refreshStatusText()
     }
+
+    private func stopVideoInternal() {
+        stream?.disconnect()
+        stream = nil
+        isStreaming = false
+        isConnectingVideo = false
+    }
+
+    // MARK: - PiP 상태창
 
     func registerPipHost(_ view: PipHostView) {
         pipHostView = view
     }
 
-    /// placeholder가 화면에 나타난 시점에 호출된다.
-    func activatePiP() {
+    /// 대시보드가 화면에 나타날 때 호출된다 (확장 화면에서 돌아온 경우
+    /// 예약된 PiP 시작을 여기서 실행한다).
+    func dashboardDidAppear() {
+        if pendingPiP {
+            pendingPiP = false
+            activatePiP()
+        }
+    }
+
+    func enterPiP() {
+        guard PipStatusController.isSupported else {
+            errorText = "이 기기에서는 상태창(PiP)을 사용할 수 없습니다."
+            return
+        }
+        errorText = nil
+        if isStreaming || isConnectingVideo {
+            // 영상을 멈추고 대시보드로 돌아간 뒤, 카드의 호스트 뷰에서
+            // PiP를 시작한다.
+            stopVideoInternal()
+            pendingPiP = true
+        } else {
+            activatePiP()
+        }
+    }
+
+    private func activatePiP() {
         if pip != nil { return } // 이미 시작했거나 시작 중
         guard let host = pipHostView else { return }
-        // 영상 전송은 멈추고 (PC에서 전송도 함께 멈춘다) 동기화만 유지한다.
-        stream?.disconnect()
-        stream = nil
         let pip = PipStatusController(displayLayer: host.displayLayer)
         self.pip = pip
+        pipSessionExists = true
         pipStarted = false
         pip.onStarted = { [weak self] in
             self?.pipStarted = true
@@ -154,34 +208,38 @@ final class SessionController: ObservableObject {
         pip.onRestore = { [weak self] in
             guard let self else { return }
             self.pipRestoreHandled = true
-            self.startVideo()
+            self.startExtendedScreen()
         }
         pip.onStopped = { [weak self] in
             guard let self else { return }
             self.pip = nil
+            self.pipSessionExists = false
+            self.pipStarted = false
+            self.stopPipDiagnostics()
+            if self.tearingDown {
+                self.tearingDown = false
+                return
+            }
             if self.pipRestoreHandled {
                 self.pipRestoreHandled = false
                 return
             }
-            if self.resumeByButton {
-                self.resumeByButton = false
-                self.startVideo()
-                return
-            }
-            // 사용자가 PiP 창을 닫은 경우: 세션 종료.
+            // 사용자가 PiP 창을 닫은 경우: 세션 종료 (참조 앱과 같은 규칙).
             self.disconnect()
         }
         pip.onError = { [weak self] message in
             guard let self else { return }
             self.pip = nil
-            self.phase = .failed("상태창 시작 실패: \(message)")
+            self.pipSessionExists = false
+            self.stopPipDiagnostics()
+            self.errorText = "상태창 시작 실패: \(message)"
         }
         refreshStatusText(force: true)
         pip.start(status: lastStatusText)
         pipDiagTimer?.invalidate()
         pipDiagTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.pipDiagnostics = self.pip?.diagnosticsText ?? "컨트롤러 없음"
+            self.pipDiagnostics = self.pip?.diagnosticsText ?? ""
         }
     }
 
@@ -191,31 +249,65 @@ final class SessionController: ObservableObject {
         pipDiagnostics = ""
     }
 
-    /// PiP가 떠 있는 동안 앱 화면에서 누르는 복귀 버튼.
-    /// PiP가 실제로 떠 있을 때만 정지 콜백을 기다리고, 아직 안 떴거나
-    /// 열리다 만 상태면 콜백을 기다리지 않고 바로 영상을 다시 붙인다
-    /// (안 떠 있는 PiP를 stop하면 콜백이 영원히 오지 않는다).
-    func resumeFromPiP() {
-        if let pip, pip.isActive {
-            resumeByButton = true
-            pip.stop()
+    // MARK: - 공유 설정
+
+    func setMouseKeyboardEnabled(_ on: Bool) {
+        mouseKeyboardEnabled = on
+        UserDefaults.standard.set(on, forKey: "dumoni.mouseKeyboard")
+    }
+
+    func setClipboardEnabled(_ on: Bool) {
+        clipboardEnabled = on
+        UserDefaults.standard.set(on, forKey: "dumoni.clipboard")
+        guard connected, let sync else { return }
+        if on {
+            sync.start()
         } else {
-            pip?.cancelPendingStart()
-            pip = nil
-            pipStarted = false
-            startVideo()
+            sync.stop()
+            syncOnline = false
         }
+        refreshStatusText(force: true)
+    }
+
+    func setSyncPcToIpad(_ on: Bool) {
+        syncPcToIpad = on
+        UserDefaults.standard.set(on, forKey: "dumoni.syncPcToIpad")
+        sync?.allowsPcToIpad = on
+    }
+
+    func setSyncIpadToPc(_ on: Bool) {
+        syncIpadToPc = on
+        UserDefaults.standard.set(on, forKey: "dumoni.syncIpadToPc")
+        sync?.allowsIpadToPc = on
     }
 
     // MARK: - 상태 문구
 
     private func refreshStatusText(force: Bool = false) {
-        let text = syncOnline
-            ? "연결됨 · \(host)\n클립보드 동기화 중"
-            : "PC 연결 끊김 · \(host)\n다시 연결을 기다리는 중…"
+        if !connected {
+            headerStatus = "노트북과 연결되어 있지 않습니다"
+        } else if isStreaming {
+            headerStatus = "확장 화면 전송 중 · \(host)"
+        } else if !clipboardEnabled {
+            headerStatus = "노트북이 확장 화면을 멈췄습니다"
+        } else if syncOnline {
+            headerStatus = "노트북이 확장 화면을 멈췄습니다"
+        } else {
+            headerStatus = "노트북 응답을 기다리는 중… · \(host)"
+        }
+
+        let text: String
+        if !connected {
+            text = ""
+        } else if !clipboardEnabled {
+            text = "연결됨 · \(host)\n클립보드 공유 꺼짐"
+        } else if syncOnline {
+            text = "연결됨 · \(host)\n클립보드 동기화 중"
+        } else {
+            text = "PC 연결 끊김 · \(host)\n다시 연결을 기다리는 중…"
+        }
         if force || text != lastStatusText {
             lastStatusText = text
-            statusLine = text.replacingOccurrences(of: "\n", with: " · ")
             pip?.updateStatus(text)
         }
     }
@@ -237,60 +329,401 @@ final class SessionController: ObservableObject {
     }
 }
 
+// MARK: - 색상
+
+private extension Color {
+    static let dumoniBG = Color(red: 0.035, green: 0.045, blue: 0.07)
+    static let dumoniCard = Color(red: 0.09, green: 0.105, blue: 0.14)
+    static let dumoniBlue = Color(red: 0.30, green: 0.50, blue: 1.0)
+    static let dumoniGray = Color(red: 0.55, green: 0.60, blue: 0.68)
+}
+
 // MARK: - 화면
 
 struct ContentView: View {
     @StateObject private var session = SessionController()
     @AppStorage("dumoni.address") private var address = ""
     @State private var addressInput = ""
+    @State private var showHelp = false
+    @State private var showStatusHelp = false
+    @State private var showSensitivityInfo = false
+    @State private var showClipboardSheet = false
+    @State private var clipboardText = ""
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
-            switch session.phase {
-            case .form, .failed:
-                formView
-            case .connecting, .streaming:
+            Color.dumoniBG.ignoresSafeArea()
+            if session.isStreaming || session.isConnectingVideo {
                 viewerView
-            case .pip:
-                pipPlaceholderView
+            } else {
+                dashboardView
             }
         }
         .onAppear {
             if addressInput.isEmpty { addressInput = address }
         }
+        .alert("도움말", isPresented: $showHelp) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text("노트북 주소를 입력해 연결하면 클립보드 공유가 시작됩니다. 확장 화면 시작을 누르면 아이패드가 두 번째 화면이 되고, 상태창을 열면 작은 창을 띄운 채 다른 앱을 쓸 수 있습니다.")
+        }
+        .alert("상태창", isPresented: $showStatusHelp) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text("상태창은 화면 속 화면(PiP)으로 떠 있는 작은 창입니다. 떠 있는 동안 클립보드 동기화가 계속됩니다. 상태창을 닫으면 연결이 끊기고, 펼치면 확장 화면으로 돌아옵니다.")
+        }
+        .alert("포인터 감도", isPresented: $showSensitivityInfo) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text("아이패드 모드의 포인터 속도는 PC 프로그램 상태창의 'iPad 포인터 속도'에서 바꿉니다.")
+        }
+        .sheet(isPresented: $showClipboardSheet) {
+            clipboardSheetView
+        }
     }
 
-    private var formView: some View {
-        VStack(spacing: 16) {
-            Text("Dumoni")
-                .font(.largeTitle.bold())
-                .foregroundColor(.white)
-            Text("노트북 주소 (숫자 IP 권장)")
-                .font(.subheadline)
-                .foregroundColor(.gray)
-            TextField("예: 192.168.2.58", text: $addressInput)
-                .textFieldStyle(.roundedBorder)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .keyboardType(.URL)
-                .frame(maxWidth: 420)
-            if case .failed(let message) = session.phase {
-                Text(message)
-                    .font(.footnote)
-                    .foregroundColor(.red)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
+    // MARK: 대시보드
+
+    private var dashboardView: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                headerView
+                if !session.connected {
+                    addressRow
+                }
+                mainButton
+                if let error = session.errorText {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundColor(.red)
+                        .multilineTextAlignment(.center)
+                }
+                HStack(alignment: .top, spacing: 16) {
+                    statusCard
+                    settingsCard
+                }
+                if session.connected {
+                    disconnectButton
+                }
             }
-            Button("연결") {
+            .frame(maxWidth: 1080)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 22)
+            .frame(maxWidth: .infinity)
+        }
+        .onAppear {
+            session.dashboardDidAppear()
+        }
+    }
+
+    private var headerView: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("DUMONI")
+                    .font(.system(size: 36, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
+                Text(session.headerStatus)
+                    .font(.subheadline)
+                    .foregroundColor(.dumoniGray)
+            }
+            Spacer()
+            HStack(spacing: 10) {
+                HStack(spacing: 7) {
+                    Image(systemName: "pawprint.fill")
+                        .font(.caption)
+                        .foregroundColor(.dumoniGray)
+                    Text(session.connected ? "연결됨" : "연결 안 됨")
+                        .font(.subheadline)
+                        .foregroundColor(.white)
+                    Circle()
+                        .fill(session.connected ? Color.green : Color.gray)
+                        .frame(width: 8, height: 8)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Color.dumoniCard)
+                .clipShape(Capsule())
+                Button {
+                    showHelp = true
+                } label: {
+                    Image(systemName: "questionmark")
+                        .font(.subheadline.bold())
+                        .foregroundColor(.white)
+                        .frame(width: 40, height: 40)
+                        .background(Color.dumoniCard)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var addressRow: some View {
+        TextField("노트북 주소 (숫자 IP 권장) — 예: 192.168.2.58", text: $addressInput)
+            .textFieldStyle(.plain)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .keyboardType(.URL)
+            .foregroundColor(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .background(Color.dumoniCard)
+            .cornerRadius(10)
+    }
+
+    private var mainButton: some View {
+        Button {
+            if session.connected {
+                session.startExtendedScreen()
+            } else {
                 address = addressInput
                 session.connect(addressInput: addressInput)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+        } label: {
+            HStack(spacing: 8) {
+                Text(session.connected ? "확장 화면 시작" : "노트북 연결")
+                    .font(.headline)
+                Image(systemName: "wifi")
+            }
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .background(Color.dumoniBlue)
+            .cornerRadius(12)
         }
-        .padding(24)
+        .buttonStyle(.plain)
     }
+
+    private var disconnectButton: some View {
+        Button {
+            session.disconnect()
+        } label: {
+            Text("연결 해제")
+                .font(.headline)
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 15)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.white.opacity(0.25), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: 상태창 카드
+
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text("상태창")
+                    .font(.headline)
+                    .foregroundColor(.white)
+                Button {
+                    showStatusHelp = true
+                } label: {
+                    Image(systemName: "questionmark.circle")
+                        .foregroundColor(.dumoniGray)
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                if session.pipStarted {
+                    Text("떠 있음")
+                        .font(.caption.bold())
+                        .foregroundColor(.green)
+                } else if session.connected && !session.pipSessionExists {
+                    Button("열기") {
+                        session.enterPiP()
+                    }
+                    .font(.subheadline)
+                }
+            }
+            previewView
+            if !session.pipDiagnostics.isEmpty && !session.pipStarted {
+                Text(session.pipDiagnostics)
+                    .font(.caption2.monospaced())
+                    .foregroundColor(.yellow)
+                    .multilineTextAlignment(.leading)
+            }
+            Text("상태창을 닫으면 연결이 끊깁니다 · 숨기기는 가능합니다")
+                .font(.caption)
+                .foregroundColor(.dumoniGray)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.dumoniCard)
+        .cornerRadius(16)
+    }
+
+    private var previewView: some View {
+        ZStack {
+            PipHostViewRepresentable { view in
+                session.registerPipHost(view)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !session.connected {
+                replicaView
+            } else if !session.pipSessionExists {
+                Text("상태창을 열면 여기에 표시됩니다")
+                    .font(.caption)
+                    .foregroundColor(.dumoniGray)
+            }
+        }
+        .aspectRatio(1.62, contentMode: .fit)
+        .background(Color.black)
+        .cornerRadius(10)
+        .clipped()
+        .onTapGesture {
+            if session.connected && !session.pipSessionExists {
+                session.enterPiP()
+            }
+        }
+    }
+
+    /// 연결 전 미리보기 (참조 앱의 상태창 미리보기 형태).
+    private var replicaView: some View {
+        ZStack {
+            Color.black
+            HStack {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("DUMONI")
+                        .font(.system(size: 17, weight: .black, design: .rounded))
+                        .foregroundColor(.white)
+                    HStack(spacing: 14) {
+                        Image(systemName: "computermouse")
+                        Image(systemName: "keyboard")
+                        Image(systemName: "doc.on.clipboard")
+                        Image(systemName: "headphones")
+                    }
+                    .font(.system(size: 15))
+                    .foregroundColor(Color(red: 0.45, green: 0.55, blue: 0.95))
+                    HStack(spacing: 10) {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                        Image(systemName: "wifi")
+                        Image(systemName: "battery.100")
+                    }
+                    .font(.system(size: 12))
+                    .foregroundColor(.green)
+                    Text("상태창을 닫으면 연결이 끊깁니다\n숨기기는 가능합니다")
+                        .font(.system(size: 10))
+                        .foregroundColor(.dumoniGray)
+                }
+                Spacer()
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                    .foregroundColor(Color.gray.opacity(0.7))
+                    .frame(width: 128, height: 94)
+            }
+            .padding(14)
+        }
+    }
+
+    // MARK: 공유 설정 카드
+
+    private var settingsCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                DumoniCheckbox(checked: session.mouseKeyboardEnabled, size: 24) {
+                    session.setMouseKeyboardEnabled(!session.mouseKeyboardEnabled)
+                }
+                Text("마우스·키보드 공유")
+                    .font(.headline)
+                    .foregroundColor(.white)
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.caption)
+                    .foregroundColor(.dumoniGray)
+                Spacer()
+                Button("감도") {
+                    showSensitivityInfo = true
+                }
+                .font(.subheadline)
+            }
+            Text("키보드는 커서가 있는 기기에 입력됩니다")
+                .font(.subheadline)
+                .foregroundColor(.dumoniGray)
+                .padding(.leading, 34)
+                .padding(.top, 6)
+
+            Divider()
+                .background(Color.white.opacity(0.08))
+                .padding(.vertical, 14)
+
+            HStack(spacing: 10) {
+                DumoniCheckbox(checked: session.clipboardEnabled, size: 24) {
+                    session.setClipboardEnabled(!session.clipboardEnabled)
+                }
+                Text("클립보드 공유")
+                    .font(.headline)
+                    .foregroundColor(.white)
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.caption)
+                    .foregroundColor(.dumoniGray)
+                Image(systemName: "wifi")
+                    .font(.caption)
+                    .foregroundColor(.dumoniGray)
+                Spacer()
+                Button("클립보드 보기") {
+                    clipboardText = UIPasteboard.general.string ?? ""
+                    showClipboardSheet = true
+                }
+                .font(.subheadline)
+            }
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(width: 2)
+                    .padding(.leading, 11)
+                VStack(alignment: .leading, spacing: 12) {
+                    directionRow("노트북 → 아이패드", checked: session.syncPcToIpad) {
+                        session.setSyncPcToIpad(!session.syncPcToIpad)
+                    }
+                    directionRow("아이패드 → 노트북", checked: session.syncIpadToPc) {
+                        session.setSyncIpadToPc(!session.syncIpadToPc)
+                    }
+                }
+                .padding(.leading, 12)
+            }
+            .padding(.top, 12)
+            .opacity(session.clipboardEnabled ? 1 : 0.35)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.dumoniCard)
+        .cornerRadius(16)
+    }
+
+    private func directionRow(_ title: String, checked: Bool, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            DumoniCheckbox(checked: checked, size: 20, action: action)
+            Text(title)
+                .foregroundColor(.white)
+                .font(.body)
+        }
+    }
+
+    private var clipboardSheetView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("현재 아이패드 클립보드")
+                    .font(.headline)
+                Spacer()
+                Button("닫기") { showClipboardSheet = false }
+            }
+            ScrollView {
+                Text(clipboardText.isEmpty ? "(텍스트 없음)" : clipboardText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            if UIPasteboard.general.hasImages {
+                Text("이미지가 포함되어 있습니다.")
+                    .font(.caption)
+                    .foregroundColor(.gray)
+            }
+        }
+        .padding(20)
+    }
+
+    // MARK: 확장 화면 (전체화면)
 
     private var viewerView: some View {
         ZStack {
@@ -298,7 +731,7 @@ struct ContentView: View {
                 .ignoresSafeArea()
             VStack {
                 HStack {
-                    Text(session.phase == .connecting ? "연결 중…" : session.statusLine)
+                    Text(session.isConnectingVideo ? "연결 중…" : session.headerStatus)
                         .font(.footnote)
                         .foregroundColor(.white)
                         .padding(.horizontal, 10)
@@ -309,6 +742,11 @@ struct ContentView: View {
                 }
                 Spacer()
                 HStack(spacing: 12) {
+                    Button("대시보드") {
+                        session.stopExtendedScreen()
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.white)
                     Button("상태창으로 전환") {
                         session.enterPiP()
                     }
@@ -325,55 +763,39 @@ struct ContentView: View {
             .padding(12)
         }
     }
+}
 
-    private var pipPlaceholderView: some View {
-        VStack(spacing: 16) {
-            Text(session.pipStarted ? "상태창이 떠 있습니다" : "상태창 여는 중…")
-                .font(.title2.bold())
-                .foregroundColor(.white)
-            // PiP의 원본이 되는 실제 호스트 뷰다. PiP가 뜨면 이 화면의
-            // 내용이 작은 창으로 옮겨 간다.
-            PipHostViewRepresentable { view in
-                session.registerPipHost(view)
+// MARK: - 체크박스
+
+struct DumoniCheckbox: View {
+    let checked: Bool
+    var size: CGFloat = 24
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.28)
+                    .fill(checked ? Color.dumoniBlue : Color.clear)
+                RoundedRectangle(cornerRadius: size * 0.28)
+                    .stroke(Color.gray.opacity(checked ? 0 : 0.6), lineWidth: 1.5)
+                if checked {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: size * 0.55, weight: .bold))
+                        .foregroundColor(.white)
+                }
             }
-            .aspectRatio(16.0 / 9.0, contentMode: .fit)
-            .frame(maxWidth: 560)
-            .background(Color.black)
-            .cornerRadius(8)
-            if !session.pipDiagnostics.isEmpty {
-                Text(session.pipDiagnostics)
-                    .font(.caption2.monospaced())
-                    .foregroundColor(.yellow)
-                    .multilineTextAlignment(.center)
-            }
-            Text(session.pipStarted
-                ? "다른 앱을 사용해도 클립보드 동기화가 계속됩니다.\n상태창의 펼치기 버튼을 누르면 확장 화면으로 돌아옵니다."
-                : "아래 미리보기 화면이 작은 창으로 뜨면 상태창이 열린 것입니다.")
-                .font(.subheadline)
-                .foregroundColor(.gray)
-                .multilineTextAlignment(.center)
-            Button("확장 화면으로 복귀") {
-                session.resumeFromPiP()
-            }
-            .buttonStyle(.borderedProminent)
-            Button("연결 끊기") {
-                session.disconnect()
-            }
-            .buttonStyle(.bordered)
-            .tint(.red)
+            .frame(width: size, height: size)
         }
-        .padding(24)
-        .onAppear {
-            session.activatePiP()
-        }
+        .buttonStyle(.plain)
     }
 }
 
 // MARK: - PiP 호스트 뷰
 
 /// PiP의 원본이 되는 실제 뷰. 백킹 레이어 자체가
-/// AVSampleBufferDisplayLayer이며, placeholder 화면에 보이는
-/// 크기로 배치된다. PiP는 이 레이어를 작은 창으로 옮겨 보여준다.
+/// AVSampleBufferDisplayLayer이며, 상태창 카드의 미리보기 자리에
+/// 보이는 크기로 배치된다. PiP는 이 레이어를 작은 창으로 옮겨 보여준다.
 final class PipHostView: UIView {
     override class var layerClass: AnyClass {
         AVSampleBufferDisplayLayer.self
