@@ -178,7 +178,7 @@ final class SessionController: ObservableObject {
     /// 내리고, PC에도 깨우기를 보내 타이머를 리셋시킨다.
     func sendWake() {
         screensaverActive = false
-        client?.sendWake()
+        stream?.sendWake()
     }
 
     func stopExtendedScreen() {
