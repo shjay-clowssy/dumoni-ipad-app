@@ -28,6 +28,7 @@ final class StreamClient {
         let kind: String?
         let width: Int?
         let height: Int?
+        let on: Bool?
     }
 
     var onState: ((State) -> Void)?
@@ -37,6 +38,8 @@ final class StreamClient {
     var onCursor: ((CursorMessage) -> Void)?
     /// 메인 큐에서 호출된다.
     var onInfo: ((Int, Int) -> Void)?
+    /// fix15: PC의 화면보호기 신호. 메인 큐에서 호출된다.
+    var onScreensaver: ((Bool) -> Void)?
 
     private var connection: NWConnection?
     private var pending: [UInt8] = []
@@ -102,6 +105,11 @@ final class StreamClient {
         sendControl(["cmd": "keyframe"])
     }
 
+    /// fix15: 화면보호기에서 화면을 눌러 깨우기.
+    func sendWake() {
+        sendControl(["cmd": "wake"])
+    }
+
     private func sendControl(_ object: [String: String]) {
         guard let connection,
               let payload = try? JSONSerialization.data(withJSONObject: object) else { return }
@@ -153,11 +161,15 @@ final class StreamClient {
                 DispatchQueue.main.async { [weak self] in self?.onCursor?(cursor) }
             }
         case 3:
-            if let control = try? JSONDecoder().decode(ControlMessage.self, from: payload),
-               control.kind == "info" {
-                let width = control.width ?? 0
-                let height = control.height ?? 0
-                DispatchQueue.main.async { [weak self] in self?.onInfo?(width, height) }
+            if let control = try? JSONDecoder().decode(ControlMessage.self, from: payload) {
+                if control.kind == "info" {
+                    let width = control.width ?? 0
+                    let height = control.height ?? 0
+                    DispatchQueue.main.async { [weak self] in self?.onInfo?(width, height) }
+                } else if control.kind == "screensaver" {
+                    let on = control.on ?? false
+                    DispatchQueue.main.async { [weak self] in self?.onScreensaver?(on) }
+                }
             }
         default:
             break

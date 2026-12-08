@@ -22,6 +22,8 @@ final class SessionController: ObservableObject {
     @Published var pipDiagnostics = ""
     /// PiP 컨트롤러가 살아 있는가 (미리보기 오버레이 표시 기준).
     @Published var pipSessionExists = false
+    /// fix15: PC가 보낸 화면보호기 신호 상태.
+    @Published var screensaverActive = false
 
     // 공유 설정 (UserDefaults에 저장).
     @Published var mouseKeyboardEnabled: Bool
@@ -83,6 +85,7 @@ final class SessionController: ObservableObject {
 
     func disconnect() {
         tearingDown = true
+        screensaverActive = false
         pipRestoreHandled = false
         pendingPiP = false
         pipStarted = false
@@ -133,6 +136,9 @@ final class SessionController: ObservableObject {
                 self?.hostView.videoSize = CGSize(width: width, height: height)
             }
         }
+        client.onScreensaver = { [weak self] on in
+            self?.screensaverActive = on
+        }
         client.onState = { [weak self] state in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -166,6 +172,13 @@ final class SessionController: ObservableObject {
         }
         client.connect(host: host)
         refreshStatusText()
+    }
+
+    /// fix15: 화면보호기에서 화면을 눌렀을 때. 로컬에서 먼저
+    /// 내리고, PC에도 깨우기를 보내 타이머를 리셋시킨다.
+    func sendWake() {
+        screensaverActive = false
+        client?.sendWake()
     }
 
     func stopExtendedScreen() {
@@ -410,6 +423,10 @@ struct ContentView: View {
                 viewerView
             } else {
                 dashboardView
+            }
+            if session.screensaverActive {
+                ScreensaverView { session.sendWake() }
+                    .transition(.opacity)
             }
         }
         .onAppear {
@@ -933,4 +950,52 @@ struct PipHostViewRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PipHostView, context: Context) {}
+}
+
+// MARK: - 화면보호기 (fix15)
+
+// PC가 설정된 시간 동안 입력이 없음을 알리면 뜨는 전체 화면.
+// 검은 배경에 시계와 턱시도 고양이가 분마다 조금씩 자리를 옮긴다.
+// 마우스·키보드 입력이 생기면 PC가 끄라는 신호를 보내고, 화면을
+// 눌러도 깨울 수 있다 (SessionController.sendWake).
+private struct ScreensaverView: View {
+    let onWake: () -> Void
+
+    private static let offsets: [CGSize] = [
+        CGSize(width: 0, height: 0),
+        CGSize(width: -120, height: -60),
+        CGSize(width: 110, height: -40),
+        CGSize(width: -90, height: 70),
+        CGSize(width: 130, height: 50),
+        CGSize(width: 0, height: -90),
+    ]
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let minute = Calendar.current.component(.minute, from: context.date)
+            ZStack {
+                Color.black
+                VStack(spacing: 18) {
+                    Image("SaverCat")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(height: 240)
+                    Text(context.date.formatted(date: .omitted, time: .shortened))
+                        .font(.system(size: 64, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white)
+                    Text(context.date.formatted(date: .complete, time: .omitted))
+                        .font(.title3)
+                        .foregroundColor(.gray)
+                    Text("마우스를 움직이거나 화면을 누르면 돌아옵니다")
+                        .font(.footnote)
+                        .foregroundColor(.gray.opacity(0.7))
+                        .padding(.top, 12)
+                }
+                .offset(Self.offsets[minute % Self.offsets.count])
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { onWake() }
+        }
+        .ignoresSafeArea()
+    }
 }
