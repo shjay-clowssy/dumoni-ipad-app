@@ -86,6 +86,10 @@ final class SessionController: ObservableObject {
         self.sync = sync
         connected = true
         if clipboardEnabled { sync.start() }
+        // fix17: 앱을 연 것 자체가 아이패드 사용 시작이다. PC의
+        // 화면보호기 타이머 기준점을 지금으로 찍어 둔다 (앱을
+        // 열자마자 화면보호기가 덮는 것 방지).
+        sendWake()
         refreshStatusText()
         updatePiPArming()
     }
@@ -432,6 +436,10 @@ struct ContentView: View {
                 viewerView
             } else {
                 dashboardView
+                    // fix17: 대시보드를 만지는 것도 아이패드 사용이다.
+                    // 버튼 동작은 그대로 두고, 누를 때마다 PC의
+                    // 화면보호기 타이머를 리셋한다.
+                    .simultaneousGesture(TapGesture().onEnded { session.sendWake() })
             }
             if session.screensaverActive {
                 ScreensaverView { session.sendWake() }
