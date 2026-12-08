@@ -74,6 +74,13 @@ final class SessionController: ObservableObject {
             self?.syncOnline = online
             self?.refreshStatusText()
         }
+        // fix16: 대시보드에서는 웹 채널이 화면보호기 상태를 맡는다.
+        // 확장 화면 송출 중에는 스트림 채널(즉시 신호)이 맡으므로
+        // 그때는 웹 쪽 값을 무시한다.
+        sync.onScreensaver = { [weak self] on in
+            guard let self, !self.isStreaming else { return }
+            self.screensaverActive = on
+        }
         sync.allowsPcToIpad = syncPcToIpad
         sync.allowsIpadToPc = syncIpadToPc
         self.sync = sync
@@ -174,11 +181,13 @@ final class SessionController: ObservableObject {
         refreshStatusText()
     }
 
-    /// fix15: 화면보호기에서 화면을 눌렀을 때. 로컬에서 먼저
-    /// 내리고, PC에도 깨우기를 보내 타이머를 리셋시킨다.
+    /// fix15/fix16: 화면보호기에서 화면을 눌렀을 때. 로컬에서
+    /// 먼저 내리고, PC에도 깨우기를 보내 타이머를 리셋시킨다.
+    /// 어느 채널이 살아 있는지는 모른 채 둘 다 보낸다.
     func sendWake() {
         screensaverActive = false
         stream?.sendWake()
+        sync?.sendWake()
     }
 
     func stopExtendedScreen() {

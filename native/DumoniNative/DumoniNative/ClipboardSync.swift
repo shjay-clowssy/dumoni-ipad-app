@@ -18,6 +18,10 @@ final class ClipboardSync {
     private let baseURL: String
     private let onStatus: (Bool) -> Void
 
+    /// fix16: PC의 화면보호기 상태 (GET /clipboard 응답에 실려 온다).
+    /// 메인 액터에서 호출된다.
+    var onScreensaver: ((Bool) -> Void)?
+
     /// 동기화 방향 게이트 (앱의 공유 설정에서 조정).
     /// 꺼진 방향은 옮기지 않는다. 온라인 판정 자체는 방향과 무관하다.
     var allowsPcToIpad = true
@@ -85,6 +89,10 @@ final class ClipboardSync {
             return
         }
         await MainActor.run { onStatus(true) }
+
+        // fix16: 화면보호기 상태는 기준점 회차부터 바로 반영한다.
+        let saverOn = snapshot["screensaver"] as? Bool ?? false
+        await MainActor.run { onScreensaver?(saverOn) }
 
         if !primed {
             // 기준점만 기록하고 이번 회차는 아무것도 옮기지 않는다.
@@ -183,5 +191,10 @@ final class ClipboardSync {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         _ = try? await session.data(for: request)
+    }
+
+    /// fix16: 대시보드의 화면보호기를 눌러 깨우기 (웹 채널).
+    func sendWake() {
+        Task { await post(path: "/saver-wake", json: [:]) }
     }
 }
