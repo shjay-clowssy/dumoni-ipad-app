@@ -9,6 +9,10 @@ name: Build native IPA
 on:
   workflow_dispatch:
 
+# Release에 .ipa를 첨부하려면 contents 쓰기 권한이 필요하다.
+permissions:
+  contents: write
+
 jobs:
   build-native-ipa:
     runs-on: macos-26
@@ -61,3 +65,17 @@ jobs:
           name: DumoniNative-unsigned-ipa
           path: DumoniNative-unsigned.ipa
           if-no-files-found: error
+
+      # 아이패드 파일 앱은 GitHub 아티팩트 zip의 압축 방식(Deflate64)을
+      # 풀지 못해 "작업을 완료할 수 없습니다"가 뜬다. 같은 .ipa를
+      # Release에도 첨부하면 zip으로 다시 싸지 않으므로, 아이패드
+      # Safari → 저장소 → Releases에서 .ipa를 바로 받을 수 있다.
+      - name: Publish release with raw .ipa
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="ipa-${{ github.run_number }}"
+          gh release create "$TAG" DumoniNative-unsigned.ipa \
+            --title "Dumoni IPA ${{ github.run_number }}" \
+            --notes "아이패드 설치용 .ipa입니다. Safari에서 이 파일을 바로 내려받아 AltStore에서 고르세요. zip이 아닙니다."
