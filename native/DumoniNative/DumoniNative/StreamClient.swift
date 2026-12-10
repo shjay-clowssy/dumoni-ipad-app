@@ -45,6 +45,11 @@ final class StreamClient {
     private var pending: [UInt8] = []
     private let queue = DispatchQueue(label: "dumoni.native.stream")
     private var lastKeyframeRequest = Date.distantPast
+    /// fix18: 키프레임 워치독용 타임스탬프. 네트워크 큐에서 기록한다.
+    private var lastVideoAt = Date.distantPast
+    private var lastKeyframeAt = Date.distantPast
+    /// fix18: 마지막 키프레임 이후 도착한 영상 AU 개수.
+    private var framesSinceKeyframe = 0
     private var closed = false
     private var becameReady = false
     private var watchdog: DispatchWorkItem?
@@ -105,6 +110,13 @@ final class StreamClient {
         sendControl(["cmd": "keyframe"])
     }
 
+    /// fix18: 키프레임 워치독이 읽는 스냅샷. 네트워크 큐에서
+    /// 동기화해 읽으므로, 메인 큐 등 다른 큐에서 호출할 것
+    /// (네트워크 큐 안에서 부르면 교착한다).
+    func videoTimestamps() -> (video: Date, keyframe: Date, framesSinceKeyframe: Int) {
+        queue.sync { (lastVideoAt, lastKeyframeAt, framesSinceKeyframe) }
+    }
+
     /// fix15: 화면보호기에서 화면을 눌러 깨우기.
     func sendWake() {
         sendControl(["cmd": "wake"])
@@ -125,11 +137,14 @@ final class StreamClient {
         connection?.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) {
             [weak self] data, _, isComplete, error in
             guard let self else { return }
-            if let data, !data.isEmpty {
-                self.appendAndParse(data)
-            }
+            // fix18: 다음 수신을 먼저 걸어 둔다. 파싱·디코딩이
+            // 느려도 TCP 읽기가 막히지 않는다. 완료 핸들러가
+            // 직렬 큐에서 돌므로 순서가 유지된다.
             if error == nil, !isComplete {
                 self.receiveMore()
+            }
+            if let data, !data.isEmpty {
+                self.appendAndParse(data)
             }
         }
     }
@@ -154,6 +169,15 @@ final class StreamClient {
         case 1:
             guard payload.count > 9 else { return }
             let isKeyframe = (payload[payload.startIndex] & 1) == 1
+            // fix18: 키프레임 플래그를 버리지 않고 워치독용으로
+            // 기록한다. onVideo 콜백 서명은 그대로 둔다.
+            lastVideoAt = Date()
+            if isKeyframe {
+                lastKeyframeAt = Date()
+                framesSinceKeyframe = 0
+            } else {
+                framesSinceKeyframe += 1
+            }
             let au = payload.subdata(in: (payload.startIndex + 9) ..< payload.endIndex)
             onVideo?(au, isKeyframe)
         case 2:

@@ -45,6 +45,8 @@ final class SessionController: ObservableObject {
     private var pendingPiP = false
     private var tearingDown = false
     private var pipDiagTimer: Timer?
+    /// fix18: 키프레임 워치독 타이머 (스트리밍 중에만 돈다).
+    private var keyframeWatchdogTimer: Timer?
 
     init() {
         let defaults = UserDefaults.standard
@@ -133,6 +135,12 @@ final class SessionController: ObservableObject {
         stream = client
         client.onVideo = { [weak self] au, _ in
             guard let self else { return }
+            // fix18: 영상 AU가 도착했다는 건 전송이 재개됐다는
+            // 뜻이다. 화면보호기 끄기 신호가 유실돼도 검은
+            // 오버레이가 남지 않게 여기서 내린다.
+            if self.screensaverActive {
+                DispatchQueue.main.async { self.screensaverActive = false }
+            }
             self.feeder.feed(accessUnit: au, into: self.hostView.displayLayer)
         }
         client.onCursor = { [weak self] cursor in
@@ -157,9 +165,15 @@ final class SessionController: ObservableObject {
                 case .connected:
                     self.isConnectingVideo = false
                     self.isStreaming = true
+                    // fix18: 연결 직후 키프레임을 한 번 요청해
+                    // 디코더를 IDR부터 시작하게 한다. 워치독도
+                    // 여기서부터 돈다.
+                    self.stream?.requestKeyframe()
+                    self.startKeyframeWatchdog()
                 case .failed(let message):
                     self.isConnectingVideo = false
                     self.isStreaming = false
+                    self.stopKeyframeWatchdog()
                     if !self.pipStarted {
                         self.errorText = "PC 연결 실패: \(message)"
                     }
@@ -167,6 +181,7 @@ final class SessionController: ObservableObject {
                     if self.isStreaming || self.isConnectingVideo {
                         self.isConnectingVideo = false
                         self.isStreaming = false
+                        self.stopKeyframeWatchdog()
                         if !self.pipStarted {
                             self.errorText = "PC와의 연결이 끊겼습니다."
                         }
@@ -191,6 +206,9 @@ final class SessionController: ObservableObject {
     func sendWake() {
         screensaverActive = false
         stream?.sendWake()
+        // fix18: 깨운 뒤에는 영상이 바로 보이게 키프레임도
+        // 한 번 요청한다 (1초 쓰로틀은 requestKeyframe 안).
+        stream?.requestKeyframe()
         sync?.sendWake()
     }
 
@@ -201,10 +219,39 @@ final class SessionController: ObservableObject {
     }
 
     private func stopVideoInternal() {
+        stopKeyframeWatchdog()
         stream?.disconnect()
         stream = nil
         isStreaming = false
         isConnectingVideo = false
+    }
+
+    // MARK: - 키프레임 워치독 (fix18)
+
+    /// 스트리밍 중에만 0.5초 간격으로 돈다. PC가 영상을
+    /// 보내고 있는데(최근 2초 내 AU 도착) 키프레임이
+    /// 60프레임 넘게 안 오면 키프레임을 요청한다. 화면이
+    /// 정적이면 PC가 AU를 안 보내므로 요청하지 않는다
+    /// (쓸데없는 인코더 재시작 방지).
+    private func startKeyframeWatchdog() {
+        stopKeyframeWatchdog()
+        keyframeWatchdogTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.keyframeWatchdogFired()
+        }
+    }
+
+    private func stopKeyframeWatchdog() {
+        keyframeWatchdogTimer?.invalidate()
+        keyframeWatchdogTimer = nil
+    }
+
+    private func keyframeWatchdogFired() {
+        guard isStreaming, let stream else { return }
+        let snap = stream.videoTimestamps()
+        // PC가 보내고 있지 않으면(정적 화면) 요청하지 않는다.
+        guard Date().timeIntervalSince(snap.video) <= 2.0 else { return }
+        guard snap.framesSinceKeyframe > 60 else { return }
+        stream.requestKeyframe()
     }
 
     // MARK: - PiP 상태창
