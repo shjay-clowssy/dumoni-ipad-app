@@ -143,13 +143,10 @@ final class SessionController: ObservableObject {
             }
             self.feeder.feed(accessUnit: au, into: self.hostView.displayLayer)
         }
-        client.onCursor = { [weak self] cursor in
-            self?.hostView.updateCursor(
-                x: cursor.x, y: cursor.y,
-                visible: cursor.v == 1,
-                width: cursor.w, height: cursor.h
-            )
-        }
+        // fix19: 커서 오버레이 제거 — PC가 영상 안에 실제 커서를
+        // 합성해서 보내므로 type 2 메시지는 앱에서 그리지 않는다.
+        // (StreamClient의 type 2 파싱은 그대로 두고, onCursor
+        // 전달처가 없어 no-op이 된다.)
         client.onInfo = { [weak self] width, height in
             if width > 0, height > 0 {
                 self?.hostView.videoSize = CGSize(width: width, height: height)
